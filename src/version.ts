@@ -1,2 +1,2 @@
 /** This package's version (a test keeps it equal to package.json). */
-export const VERSION = '0.5.2'
+export const VERSION = '0.5.3'
