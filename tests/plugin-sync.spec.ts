@@ -1,12 +1,12 @@
 import { execFileSync } from 'node:child_process'
 import { createHash } from 'node:crypto'
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { describe, expect, it } from 'vitest'
 import { parse } from 'yaml'
 import { Config } from '../src/index.ts'
-import { applyMemory, readMemoryCopies, storeKey } from '../src/dreaming-sync.ts'
+import { applyMemory, DreamingSync, keepMemory, memoryHashes, PIECE_BYTES, readMemoryCopies, receiveMemory, storeKey, type MemoryPiece } from '../src/dreaming-sync.ts'
 import { applyModels } from '../src/model-sync.ts'
 import { applyPlugins, packageContents, packPlugin, planOf, PluginSync, readPluginSetup, storeTarball, tarballPath, type PluginPlan } from '../src/plugin-sync.ts'
 
@@ -293,5 +293,101 @@ describe('dsh-dreaming memory on a host', () => {
     expect(existsSync(join(host, 'dreaming', 'stores', 'ws-0000000000aa', 'HEAD'))).toBe(true)
     await expect(applyMemory(join(host, 'dreaming'), state, [{ key: '../x', hash: 'h', files: [] }])).rejects.toThrow(/bad store/)
     await expect(applyMemory(join(host, 'dreaming'), state, [{ key: 'global', hash: 'h2', files: [{ path: '../../evil', data: '' }] }])).rejects.toThrow(/bad store/)
+  })
+
+  /** A host served by the companion's own functions, with every message recorded; `cut` ends the connection at that message. */
+  function memoryHost(host: string): { connection: never; sent: Array<{ method: string; bytes: number; files: string[] }>; cut: { at?: number } } {
+    const root = join(host, 'dreaming')
+    const state = join(host, 'remote-sync', 'memory.json')
+    const sent: Array<{ method: string; bytes: number; files: string[] }> = []
+    const cut: { at?: number } = {}
+    const request = async (method: string, params: Record<string, unknown>): Promise<unknown> => {
+      sent.push({ method, bytes: JSON.stringify(params).length, files: Object.keys((params.data ?? {}) as object) })
+      if (cut.at !== undefined && sent.length > cut.at) throw new Error('connection to h was lost')
+      if (method === 'dreaming.have') return { stores: await memoryHashes(root, state) }
+      if (method === 'dreaming.put') return receiveMemory(root, state, params as unknown as MemoryPiece)
+      if (method === 'dreaming.keep') return keepMemory(root, state, params.keys as string[])
+      throw new Error(`unknown method ${method}`)
+    }
+    return { connection: { state: 'connected', request } as never, sent, cut }
+  }
+  const big = (seed: string): string => seed.repeat(60_000)
+
+  it('sends only the files the host lacks, in small pieces, and nothing when nothing changed', async () => {
+    const root = temp()
+    const global = join(root, 'stores', 'global')
+    write(join(global, 'HEAD'), '1\n')
+    for (const name of ['a', 'b', 'c', 'd']) write(join(global, 'versions', 'v0001', name), big(name))
+    const host = temp()
+    const at = (...path: string[]): string => join(host, 'dreaming', 'stores', 'global', ...path)
+    const { connection, sent } = memoryHost(host)
+    const logs: string[] = []
+    const warnings: string[] = []
+    const sync = new DreamingSync('h', connection, join(root, 'none.json'), (message) => { logs.push(message) }, (message) => { warnings.push(message) })
+    await sync.follow(root)
+    expect(warnings).toEqual([])
+    expect(logs).toEqual(['h: memory updated (global)'])
+    expect(readFileSync(at('versions', 'v0001', 'd'), 'utf8')).toBe(big('d'))
+    expect(Math.max(...sent.map((entry) => entry.bytes))).toBeLessThan(PIECE_BYTES + 8_192)
+    expect(sent.filter((entry) => entry.method === 'dreaming.put').length).toBeGreaterThan(3)
+
+    // Nothing changed: two short messages, no contents.
+    sent.length = 0
+    await sync.refresh()
+    expect(sent.map((entry) => entry.method)).toEqual(['dreaming.have', 'dreaming.keep'])
+
+    // A new version: only its files travel, and a file gone here is gone there.
+    write(join(global, 'HEAD'), '2\n')
+    write(join(global, 'versions', 'v0002', 'a'), 'new')
+    rmSync(join(global, 'versions', 'v0001', 'a'))
+    sent.length = 0
+    await sync.refresh()
+    expect(sent.flatMap((entry) => entry.files).sort()).toEqual(['HEAD', 'versions/v0002/a'])
+    expect(readFileSync(at('HEAD'), 'utf8')).toBe('2\n')
+    expect(existsSync(at('versions', 'v0001', 'a'))).toBe(false)
+    expect(existsSync(at('versions', 'v0001', 'b'))).toBe(true)
+    sync.stop()
+  })
+
+  it('goes on where a lost connection stopped it, and never shows half a store', async () => {
+    const root = temp()
+    const global = join(root, 'stores', 'global')
+    write(join(global, 'HEAD'), '1\n')
+    for (const name of ['a', 'b', 'c', 'd']) write(join(global, 'versions', 'v0001', name), big(name))
+    const host = temp()
+    const { connection, sent, cut } = memoryHost(host)
+    const warnings: string[] = []
+    const sync = new DreamingSync('h', connection, join(root, 'none.json'), () => undefined, (message) => { warnings.push(message) })
+    cut.at = 4
+    await sync.follow(root)
+    expect(warnings).toEqual(['h: could not update its memory: connection to h was lost'])
+    expect(existsSync(join(host, 'dreaming', 'stores', 'global'))).toBe(false)
+    const arrived = sent.slice(0, 4).flatMap((entry) => entry.files)
+    expect(arrived.length).toBeGreaterThan(1)
+    delete cut.at
+    sent.length = 0
+    await sync.refresh()
+    expect(sent.flatMap((entry) => entry.files).filter((file) => arrived.includes(file))).toEqual([])
+    expect(readFileSync(join(host, 'dreaming', 'stores', 'global', 'HEAD'), 'utf8')).toBe('1\n')
+    expect(existsSync(join(host, 'remote-sync', 'incoming', 'global'))).toBe(false)
+    sync.stop()
+  })
+
+  it('still sends the whole memory to a host that does not know the pieces, and refuses bad paths', async () => {
+    const root = temp()
+    write(join(root, 'stores', 'global', 'HEAD'), '1\n')
+    const calls: string[] = []
+    const connection = { state: 'connected', request: async (method: string) => {
+      calls.push(method)
+      if (method !== 'dreaming.sync') throw new Error(`unknown method ${method}`)
+      return { changed: ['global'], removed: [] }
+    } } as never
+    const sync = new DreamingSync('h', connection, join(root, 'none.json'), () => undefined, () => undefined)
+    await sync.follow(root)
+    sync.stop()
+    expect(calls).toEqual(['dreaming.have', 'dreaming.sync'])
+    const host = temp()
+    await expect(receiveMemory(join(host, 'dreaming'), join(host, 's.json'), { key: 'global', hash: 'h', files: [], data: { '../../evil': '' } })).rejects.toThrow(/bad store/)
+    await expect(receiveMemory(join(host, 'dreaming'), join(host, 's.json'), { key: '../x', hash: 'h', files: [], data: {} })).rejects.toThrow(/bad store/)
   })
 })

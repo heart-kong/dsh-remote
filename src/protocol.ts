@@ -11,7 +11,7 @@
  * @module @natgurlain/dsh-remote/protocol
  */
 
-import type { MemoryStoreCopy } from './dreaming-sync.ts'
+import type { MemoryPiece, MemoryStoreCopy } from './dreaming-sync.ts'
 import type { HistoryControl, HistoryRead } from './history.ts'
 import type { LinkMessage } from './link.ts'
 import type { PluginPlan, PluginsApplied } from './plugin-sync.ts'
@@ -115,7 +115,13 @@ export interface Methods {
   'plugins.sync': { params: PluginPlan; result: PluginsApplied }
   /** A plugin packed here, kept on the host for `plugins.sync`. */
   'plugins.upload': { params: { name: string; hash: string; sha256: string; data: string }; result: null }
-  /** dsh-dreaming's memory, copied from this machine. */
+  /** dsh-dreaming's memory: the synced stores the host has, by hash. */
+  'dreaming.have': { params: Record<string, never>; result: { stores: Record<string, string> } }
+  /** One piece of a store; the store is replaced once nothing is missing. */
+  'dreaming.put': { params: MemoryPiece; result: { need: string[] } }
+  /** The synced stores that stay; the others are removed. */
+  'dreaming.keep': { params: { keys: string[] }; result: { removed: string[] } }
+  /** The whole memory in one message, for and from versions before 0.5.4. */
   'dreaming.sync': { params: { stores: MemoryStoreCopy[] }; result: { changed: string[]; removed: string[] } }
   /** Ask the host's dsh-dreaming to run (all chats) or stop its one-time history read (history.ts). */
   'history.control': { params: { action: 'start' | 'stop' }; result: HistoryControl }

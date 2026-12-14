@@ -17,7 +17,7 @@ import { CodedError, HostPanels, listeningPorts } from './host-panels.ts'
 import { HostServices } from './host-services.ts'
 import { applyModels } from './model-sync.ts'
 import { applyPlugins, storeTarball, type PluginPlan } from './plugin-sync.ts'
-import { applyMemory, type MemoryStoreCopy } from './dreaming-sync.ts'
+import { applyMemory, keepMemory, memoryHashes, receiveMemory, type MemoryPiece, type MemoryStoreCopy } from './dreaming-sync.ts'
 import { existingFolders, readHistory, writeHistoryControl } from './history.ts'
 import { HostLink, LINK_SERVICE, PluginLink, type LinkMessage } from './link.ts'
 import { InteractionAborted, InteractionRelay } from './interactions.ts'
@@ -251,6 +251,21 @@ export function apply(rawCtx: unknown, config: Config): void {
         if (home === undefined || home === '') throw new Error('this DSH was not started by dsh-remote (no DSH_HOME)')
         if (!Array.isArray(params.stores)) throw new Error('dreaming.sync needs stores')
         return applyMemory(join(home, 'dreaming'), join(home, 'remote-sync', 'memory.json'), params.stores as MemoryStoreCopy[])
+      }
+      case 'dreaming.have':
+      case 'dreaming.put':
+      case 'dreaming.keep': {
+        const home = process.env.DSH_HOME
+        if (home === undefined || home === '') throw new Error('this DSH was not started by dsh-remote (no DSH_HOME)')
+        const root = join(home, 'dreaming')
+        const state = join(home, 'remote-sync', 'memory.json')
+        if (method === 'dreaming.have') return { stores: await memoryHashes(root, state) }
+        if (method === 'dreaming.keep') {
+          if (!Array.isArray(params.keys)) throw new Error('dreaming.keep needs keys')
+          return keepMemory(root, state, params.keys as string[])
+        }
+        if (typeof params.key !== 'string' || typeof params.hash !== 'string' || !Array.isArray(params.files) || typeof params.data !== 'object' || params.data === null) throw new Error('dreaming.put needs key, hash, files and data')
+        return receiveMemory(root, state, params as unknown as MemoryPiece)
       }
       case 'history.control': {
         const home = process.env.DSH_HOME
