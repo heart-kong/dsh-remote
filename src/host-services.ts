@@ -4,7 +4,7 @@
  * {@link SERVICE_STREAMS}, made on the host's own services. A stream belongs
  * to the app connection that opened it and ends when it disconnects.
  *
- * @module @natgurlain/dsh-remote/host-services
+ * @module dsh-remote-companion/host-services
  */
 
 import type { Socket } from 'node:net'

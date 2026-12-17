@@ -87,7 +87,7 @@ describe('host logs kept here', () => {
   })
 
   it('reads only what is new after a restart, and the whole log when the host\'s changed', async () => {
-    const root = mkdtempSync(join(tmpdir(), 'dsh-remote-cache-'))
+    const root = mkdtempSync(join(tmpdir(), 'dsh-remote-companion-cache-'))
     const remote = new Map([['s1', { header: { id: 's1', cwd: '/p' }, events: [event(0, 'session/start'), event(1)] as Array<Record<string, unknown>> }]])
     const first = fakeConnection(remote, true)
     new Mirror('box', root, first as never, fakeStore().host)
@@ -139,7 +139,7 @@ describe('host logs kept here', () => {
   it('keeps the copy current while connected, with the host\'s times and header', async () => {
     vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'Date'] })
     try {
-      const root = mkdtempSync(join(tmpdir(), 'dsh-remote-cache-'))
+      const root = mkdtempSync(join(tmpdir(), 'dsh-remote-companion-cache-'))
       const remote = new Map([['s1', { header: { id: 's1', cwd: '/p', origin: 'subagent' }, events: [event(0, 'session/start')] as Array<Record<string, unknown>> }]])
       const connection = fakeConnection(remote, true)
       const mirror = new Mirror('box', root, connection as never, fakeStore().host)
@@ -178,7 +178,7 @@ describe('host logs kept here', () => {
   })
 
   it('catches up a live mirror with only what is new', async () => {
-    const root = mkdtempSync(join(tmpdir(), 'dsh-remote-cache-'))
+    const root = mkdtempSync(join(tmpdir(), 'dsh-remote-companion-cache-'))
     const remote = new Map([['s1', { header: { id: 's1', cwd: '/p' }, events: [event(0, 'session/start'), event(1)] as Array<Record<string, unknown>> }]])
     const connection = fakeConnection(remote, true)
     const { host, sessions } = fakeStore()
@@ -192,7 +192,7 @@ describe('host logs kept here', () => {
 })
 
 describe('mirror', () => {
-  const root = mkdtempSync(join(tmpdir(), 'dsh-remote-mirror-'))
+  const root = mkdtempSync(join(tmpdir(), 'dsh-remote-companion-mirror-'))
 
   function setup() {
     const remote = new Map([['s1', { header: { id: 's1', cwd: '/home/u/proj', version: 4 }, events: [event(0, 'session/start'), event(1)] }]])
@@ -298,10 +298,10 @@ describe('protocol framing', () => {
 describe('setup files', () => {
   it('adds a host to the desktop patch, keeping comments and other rows', () => {
     const text = '# my settings\n- id: ui-chat\n  config:\n    mode: !!js "process.env.X"\n'
-    const once = withHost(text, { alias: 'box', socket: '/home/u/.dsh-remote/run/companion.sock' })
+    const once = withHost(text, { alias: 'box', socket: '/home/u/.dsh-remote-companion/run/companion.sock' })
     expect(once).toContain('# my settings')
     expect(once).toContain('mode: !!js')
-    expect(once).toMatch(/- id: dsh-remote\n\s+name: "?@natgurlain\/dsh-remote"?\n\s+config:\n\s+hosts:\n\s+- alias: box/)
+    expect(once).toMatch(/- id: dsh-remote-companion\n\s+name: "?dsh-remote-companion"?\n\s+config:\n\s+hosts:\n\s+- alias: box/)
     const twice = withHost(once, { alias: 'box', socket: '/new.sock' })
     expect(twice.match(/alias: box/g)?.length).toBe(1)
     expect(twice).toContain('/new.sock')
@@ -312,7 +312,7 @@ describe('setup files', () => {
   it('adds the companion row to the host profile patch', () => {
     const layout = hostLayout('/home/u')
     const patch = hostPatch('# models\n- id: llm-pi-ai\n  config: {}\n', layout, '0.2.2-rc.5')
-    expect(patch).toContain("name: '@natgurlain/dsh-remote/host'")
+    expect(patch).toContain("name: 'dsh-remote-companion/host'")
     expect(patch).toContain(`socket: ${JSON.stringify(companionSocket(layout))}`)
     expect(patch).toContain('- id: llm-pi-ai')
     expect(hostPatch('# models\n[]\n', layout, '1')).not.toContain('[]')
@@ -325,7 +325,7 @@ describe('socket paths', () => {
     expect(socketDirFor('/Users/me/.dsh/remote/box')).toBe('/Users/me/.dsh/remote/box')
     const long = `/private/tmp/${'x'.repeat(120)}/remote/box`
     const dir = socketDirFor(long)
-    expect(dir.startsWith('/tmp/dsh-remote-')).toBe(true)
+    expect(dir.startsWith('/tmp/dsh-remote-companion-')).toBe(true)
     expect(Buffer.byteLength(`${dir}/c.sock`)).toBeLessThan(104)
     expect(socketDirFor(long)).toBe(dir)
   })
@@ -335,7 +335,7 @@ describe('host folders', () => {
   it('lists folders only, hidden ones on request, and creates one', async () => {
     const { listFolders, makeFolder } = await import('../src/host-plugin.ts')
     const { mkdirSync, writeFileSync } = await import('node:fs')
-    const dir = mkdtempSync(join(tmpdir(), 'dsh-remote-fs-'))
+    const dir = mkdtempSync(join(tmpdir(), 'dsh-remote-companion-fs-'))
     mkdirSync(join(dir, 'b')); mkdirSync(join(dir, 'a')); mkdirSync(join(dir, '.hidden')); writeFileSync(join(dir, 'file'), '')
     const listing = await listFolders(dir, false, dir)
     expect(listing.entries.map((e) => e.name)).toEqual(['a', 'b'])
@@ -614,7 +614,7 @@ describe('approvals and questions', () => {
 })
 
 function root2(): string {
-  return mkdtempSync(join(tmpdir(), 'dsh-remote-mirror2-'))
+  return mkdtempSync(join(tmpdir(), 'dsh-remote-companion-mirror2-'))
 }
 
 describe('mirror log integrity', () => {
@@ -754,5 +754,130 @@ describe('workspace grouping after a restart', () => {
     host.workspaceRegistry = { create: vi.fn(async () => workspace) }
     await new Mirror('box', mkdtempSync(join(tmpdir(), 'm-')), connection as never, host).sync()
     expect(workspace.sessionIds).toEqual(['new', 'old'])
+  })
+})
+
+describe('question timeouts', () => {
+  it('carries a host question\'s blocking deadline, holds it, and drops it from later replays', async () => {
+    const { InteractionRelay } = await import('../src/interactions.ts')
+    const pushed: Array<[string, unknown]> = []
+    const relay = new InteractionRelay((event, data) => { pushed.push([event, data]) }, () => true)
+    const controller = new AbortController()
+    const waiting = relay.ask(
+      { kind: 'questions', sessionId: 's', questions: [{ id: 'q', question: '?' }] },
+      controller.signal,
+      { remainingMs: 60_000, hold: () => true },
+    )!
+    const pushedRequest = pushed[0]![1] as { id: string; timeout?: { remainingMs: number } }
+    expect(pushedRequest.timeout).toEqual({ remainingMs: 60_000 })
+    const firstReplay = relay.open()[0] as { timeout?: { remainingMs: number } }
+    expect(firstReplay.timeout?.remainingMs).toBeGreaterThan(0)
+    expect(firstReplay.timeout?.remainingMs).toBeLessThanOrEqual(60_000)
+    await expect(relay.hold(pushedRequest.id)).resolves.toBe(true)
+    expect(relay.open()[0]).not.toHaveProperty('timeout')
+    await expect(relay.hold(pushedRequest.id)).resolves.toBe(false)
+    relay.timeoutHeld(pushedRequest.id) // already held: no-op
+    relay.answer({ id: pushedRequest.id, answer: { answers: [] } })
+    await expect(waiting).resolves.toEqual({ id: pushedRequest.id, answer: { answers: [] } })
+  })
+
+  it('hands a host question\'s deadline to the app card and sends the card\'s hold back to the host', async () => {
+    const remote = new Map([['s1', { header: { id: 's1', cwd: '/w' }, events: [event(0, 'session/start')] }]])
+    const connection = fakeConnection(remote)
+    const calls: unknown[] = []
+    connection.request.mockImplementation((async (method: string, params: { sessionId?: string }) => {
+      if (method === 'interaction.answer' || method === 'interaction.hold') {
+        calls.push([method, params])
+        return method === 'interaction.answer' ? { accepted: true } : { held: true }
+      }
+      if (method === 'sessions.list') return [...remote.values()].map((s) => ({ id: s.header.id, header: s.header, live: true, running: false }))
+      return { events: remote.get(params.sessionId!)!.events, inheritedEventCount: 0 }
+    }) as never)
+    const { host } = fakeStore()
+    const asked: Array<{ timeoutMs?: number; onHold?: () => void }> = []
+    const withAgents: MirrorHost = {
+      ...host,
+      agents: { enter: () => () => undefined },
+      ask: async (request) => { asked.push(request); return { answers: [{ id: 'q', selected: ['yes'] }] } },
+    }
+    const mirror = new Mirror('box', root2(), connection as never, withAgents)
+    await connection.onConnected?.()
+    await mirror.show({ id: 'r1', sessionId: 's1', kind: 'questions', questions: [{ id: 'q', question: '?' }], timeout: { remainingMs: 5_000 } })
+    expect(asked[0]!.timeoutMs).toBe(5_000)
+    expect(typeof asked[0]!.onHold).toBe('function')
+    asked[0]!.onHold!()
+    expect(calls).toContainEqual(['interaction.hold', { id: 'r1' }])
+    expect(calls).toContainEqual(['interaction.answer', { id: 'r1', answer: { answers: [{ id: 'q', selected: ['yes'] }] } }])
+  })
+
+  it('lets the host end a question when the app\'s own countdown expires first', async () => {
+    const remote = new Map([['s1', { header: { id: 's1', cwd: '/w' }, events: [event(0, 'session/start')] }]])
+    const connection = fakeConnection(remote)
+    const { host } = fakeStore()
+    const withAgents: MirrorHost = {
+      ...host,
+      agents: { enter: () => () => undefined },
+      ask: async () => { throw Object.assign(new Error('user question timed out before the user answered'), { code: 'ASK_TIMED_OUT' }) },
+    }
+    const mirror = new Mirror('box', root2(), connection as never, withAgents)
+    await connection.onConnected?.()
+    await mirror.show({ id: 'r1', sessionId: 's1', kind: 'questions', questions: [{ id: 'q', question: '?' }], timeout: { remainingMs: 5_000 } })
+    expect(connection.request).not.toHaveBeenCalledWith('interaction.answer', expect.anything())
+  })
+
+  it('follows the app\'s own timeout id and tells the caller when the app card holds it', async () => {
+    const { LocalQuestionTimeouts } = await import('../src/interactions.ts')
+    let listener: ((request: { agent?: unknown; questions: unknown[]; signal?: AbortSignal; timeout?: { id: string } }, next: () => unknown) => unknown) | undefined
+    const ctx = { on: (_event: string, l: typeof listener) => { listener = l; return () => { listener = undefined } } }
+    const asks: Array<{ timeoutMs?: number }> = []
+    const service = {
+      ask: vi.fn(async (request: { agent: unknown; questions: unknown[]; signal: AbortSignal; timeoutMs?: number }) => {
+        asks.push(request)
+        if (request.timeoutMs !== undefined) listener!({ agent: request.agent, questions: request.questions, signal: request.signal, timeout: { id: 't1' } }, () => undefined)
+        return { answers: [{ id: 'q', selected: ['yes'] }] }
+      }),
+      watchTimeout: vi.fn(() => (async function* () { yield { held: true as const } })()),
+      holdTimeout: vi.fn(() => true),
+    }
+    const onHold = vi.fn()
+    const helper = new LocalQuestionTimeouts(ctx as never, () => undefined)
+    const agent = { id: 's' }
+    const questions = [{ id: 'q', question: '?' }]
+    const signal = new AbortController().signal
+    await helper.ask(service, { agent, questions, signal, timeoutMs: 5_000, onHold })
+    expect(asks[0]!.timeoutMs).toBe(5_000)
+    await vi.waitFor(() => { expect(onHold).toHaveBeenCalledTimes(1) })
+    expect(service.watchTimeout).toHaveBeenCalledWith(agent, 't1', signal)
+    await helper.ask(service, { agent, questions, signal })
+    expect(asks[1]!.timeoutMs).toBeUndefined()
+    expect(service.watchTimeout).toHaveBeenCalledTimes(1)
+    helper.dispose()
+    expect(listener).toBeUndefined()
+  })
+})
+
+describe('the host question deadline handoff', () => {
+  it('reads the time left, holds through the service, and follows a host-side hold', async () => {
+    const { questionTimeout } = await import('../src/interactions.ts')
+    const agent = { id: 's' }
+    const frames = [{ remainingMs: 5_000 }, { held: true }]
+    const service = {
+      watchTimeout: vi.fn(() => (async function* () { for (const frame of frames) yield frame })()),
+      holdTimeout: vi.fn(() => true),
+    }
+    const relay = { timeoutHeld: vi.fn() }
+    const timeout = await questionTimeout(service, agent, 't1', new AbortController().signal, relay)
+    expect(timeout?.remainingMs).toBe(5_000)
+    expect(timeout?.hold()).toBe(true)
+    expect(service.holdTimeout).toHaveBeenCalledWith(agent, 't1')
+    timeout?.started?.('r1')
+    await vi.waitFor(() => { expect(relay.timeoutHeld).toHaveBeenCalledWith('r1') })
+    expect(service.watchTimeout).toHaveBeenCalledWith(agent, 't1', expect.any(AbortSignal))
+    await expect(questionTimeout(undefined, agent, 't1', undefined, relay)).resolves.toBeUndefined()
+    const inactive = {
+      watchTimeout: vi.fn(() => (async function* () {})()),
+      holdTimeout: vi.fn(() => false),
+    }
+    await expect(questionTimeout(inactive, agent, 't1', undefined, relay)).resolves.toBeUndefined()
   })
 })

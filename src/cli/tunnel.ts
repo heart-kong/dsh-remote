@@ -7,7 +7,7 @@
  * settings (`ssh -G`) without its port forwards: an alias with `LocalForward`
  * lines would otherwise request them again, and fail when their ports are busy.
  *
- * @module @natgurlain/dsh-remote/cli/tunnel
+ * @module dsh-remote-companion/cli/tunnel
  */
 
 import { mkdir, readFile, writeFile } from 'node:fs/promises'

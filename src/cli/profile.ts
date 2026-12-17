@@ -2,7 +2,7 @@
  * DSH profile YAML: parse and render plugin entries, keeping `!!js`
  * expressions as source text, and pick the model-provider rows.
  *
- * @module @natgurlain/dsh-remote/cli/profile
+ * @module dsh-remote-companion/cli/profile
  */
 
 import { existsSync } from 'node:fs'

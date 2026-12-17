@@ -1,12 +1,12 @@
 /**
  * This machine's side of setup: the desktop plugin's config in a DSH
- * profile's patch (one `dsh-remote` row with its host list), and a packed
+ * profile's patch (one `dsh-remote-companion` row with its host list), and a packed
  * tarball of this package to install on hosts.
  *
  * The patch file is edited as a YAML document, so the user's other rows and
  * comments stay exactly as they were.
  *
- * @module @natgurlain/dsh-remote/cli/app
+ * @module dsh-remote-companion/cli/app
  */
 
 import { existsSync } from 'node:fs'
@@ -15,11 +15,11 @@ import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { isMap, isSeq, parseDocument, YAMLSeq, type Document, type YAMLMap } from 'yaml'
-import { run } from './exec.ts'
+import { packageContents, tarball } from '../package.ts'
 import { YAML_OPTIONS } from './profile.ts'
 
-export const PLUGIN_ROW_ID = 'dsh-remote'
-export const PLUGIN_NAME = '@natgurlain/dsh-remote'
+export const PLUGIN_ROW_ID = 'dsh-remote-companion'
+export const PLUGIN_NAME = 'dsh-remote-companion'
 
 export interface AppHost {
   alias: string
@@ -28,7 +28,7 @@ export interface AppHost {
   modelsFrom?: string
 }
 
-/** Patch text with `host` added to (or replaced in) the dsh-remote row's host list. */
+/** Patch text with `host` added to (or replaced in) the dsh-remote-companion row's host list. */
 export function withHost(text: string, host: AppHost): string {
   const doc = parseDocument(text.trim() === '' ? '[]\n' : text, YAML_OPTIONS) as unknown as Document
   if (doc.contents === null || doc.contents === undefined) doc.contents = new YAMLSeq()
@@ -59,7 +59,7 @@ export function withHostSwitch(text: string, alias: string, name: HostSwitch, on
   const row = isSeq(list) ? (list.items as unknown[]).find((item) => isMap(item) && item.get('id') === PLUGIN_ROW_ID) as YAMLMap | undefined : undefined
   const hosts = row?.getIn(['config', 'hosts']) as YAMLSeq | undefined
   const entry = hosts?.items.find((item) => isMap(item) && item.get('alias') === alias) as YAMLMap | undefined
-  if (entry === undefined) throw new Error(`${alias} is not set up; run \`dsh-remote setup ${alias}\``)
+  if (entry === undefined) throw new Error(`${alias} is not set up; run \`dsh-remote-companion setup ${alias}\``)
   if (on) entry.set(name, true)
   else entry.delete(name)
   return doc.toString({ lineWidth: 0 })
@@ -78,7 +78,7 @@ export async function quitsWithApp(home: string, profile: string, alias: string)
   return rows?.find((row) => row.id === PLUGIN_ROW_ID)?.config?.hosts?.find((host) => host.alias === alias)?.quitWithApp === true
 }
 
-/** Patch text without `alias` in the dsh-remote row. */
+/** Patch text without `alias` in the dsh-remote-companion row. */
 export function withoutHost(text: string, alias: string): string {
   const doc = parseDocument(text, YAML_OPTIONS) as unknown as Document
   const list = doc.contents as unknown
@@ -109,17 +109,22 @@ export function packageRoot(): string {
   let dir = dirname(fileURLToPath(import.meta.url))
   while (!existsSync(join(dir, 'package.json'))) {
     const parent = dirname(dir)
-    if (parent === dir) throw new Error('could not find the dsh-remote package folder')
+    if (parent === dir) throw new Error('could not find the dsh-remote-companion package folder')
     dir = parent
   }
   return dir
 }
 
-/** Pack this package into a tarball for the host. */
+/**
+ * Pack this package into a tarball for the host, without requiring npm or
+ * pnpm on this machine: the same packer that sends this machine's plugins to
+ * the host writes the tarball itself.
+ */
 export async function packSelf(): Promise<string> {
-  const out = await mkdtemp(join(tmpdir(), 'dsh-remote-pack-'))
-  const result = await run('npm', ['pack', '--silent', '--pack-destination', out], { cwd: packageRoot() })
-  if (result.code !== 0) throw new Error(`npm pack failed: ${result.stderr.trim()}`)
-  const file = result.stdout.trim().split('\n').pop() ?? ''
-  return join(out, file)
+  const dir = packageRoot()
+  const manifest = JSON.parse(await readFile(join(dir, 'package.json'), 'utf8')) as { name: string; version: string }
+  const out = await mkdtemp(join(tmpdir(), 'dsh-remote-companion-pack-'))
+  const file = join(out, `${manifest.name.replace(/^@/, '').replace(/\//g, '-')}-${manifest.version}.tgz`)
+  await writeFile(file, tarball((await packageContents(dir)).files))
+  return file
 }

@@ -2,7 +2,7 @@
  * What the host offers: OS, CPU, glibc, home, and the tools the remote side
  * needs. Read-only.
  *
- * @module @natgurlain/dsh-remote/cli/preflight
+ * @module dsh-remote-companion/cli/preflight
  */
 
 import { remote } from './exec.ts'
@@ -39,9 +39,9 @@ export function parsePreflight(output: string): Preflight {
   }
   const [kernel = '', machine = ''] = (values.get('uname') ?? '').split(' ')
   const os = kernel === 'Linux' ? 'linux' : kernel === 'Darwin' ? 'darwin' : undefined
-  if (os === undefined) throw new Error(`unsupported host OS "${kernel || 'unknown'}": dsh-remote needs Linux or macOS`)
+  if (os === undefined) throw new Error(`unsupported host OS "${kernel || 'unknown'}": dsh-remote-companion needs Linux or macOS`)
   const arch = machine === 'x86_64' || machine === 'amd64' ? 'x64' : machine === 'aarch64' || machine === 'arm64' ? 'arm64' : undefined
-  if (arch === undefined) throw new Error(`unsupported host CPU "${machine || 'unknown'}": dsh-remote needs x86_64 or arm64`)
+  if (arch === undefined) throw new Error(`unsupported host CPU "${machine || 'unknown'}": dsh-remote-companion needs x86_64 or arm64`)
   const home = values.get('home') ?? ''
   if (!home.startsWith('/')) throw new Error('could not read the home directory on the host')
   const glibc = /GLIBC ([0-9]+\.[0-9]+)|GNU libc\)? ([0-9]+\.[0-9]+)/.exec(values.get('ldd') ?? '')
@@ -67,7 +67,7 @@ export function assess(preflight: Preflight): { errors: string[]; warnings: stri
   const errors: string[] = []
   const warnings: string[] = []
   if (preflight.os === 'linux') {
-    if (preflight.glibc === undefined) errors.push('the host has no glibc (musl/Alpine?); the Node.js builds dsh-remote installs need glibc 2.28 or newer')
+    if (preflight.glibc === undefined) errors.push('the host has no glibc (musl/Alpine?); the Node.js builds dsh-remote-companion installs need glibc 2.28 or newer')
     else if (compareVersions(preflight.glibc, '2.28') < 0) errors.push(`the host has glibc ${preflight.glibc}; Node.js 24 needs 2.28 or newer`)
     if (preflight.bwrap === undefined) warnings.push('bubblewrap (bwrap) is not installed: commands cannot be confined to the workspace')
   }

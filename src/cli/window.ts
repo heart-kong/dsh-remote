@@ -3,7 +3,7 @@
  * window of a Chromium browser (no tabs or address bar), like the desktop
  * app; any browser tab otherwise.
  *
- * @module @natgurlain/dsh-remote/cli/window
+ * @module dsh-remote-companion/cli/window
  */
 
 import { existsSync } from 'node:fs'

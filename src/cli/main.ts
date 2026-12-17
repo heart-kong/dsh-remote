@@ -1,21 +1,21 @@
 #!/usr/bin/env node
 /**
- * `dsh-remote`: DeepSeek Harness on an SSH host, used from this machine, the
+ * `dsh-remote-companion`: DeepSeek Harness on an SSH host, used from this machine, the
  * way Claude Code's SSH sessions work. DSH runs on the host (agent, tools,
  * search, terminals, sessions); this machine shows its interface in an app
  * window through an SSH tunnel. Turns keep running when this machine sleeps.
  *
- *   dsh-remote setup <alias>   install DSH on the host and copy your model settings
- *   dsh-remote open <alias>    start DSH there if needed and open its window here
- *   dsh-remote status <alias>  what is running
- *   dsh-remote stop <alias>    close the window's tunnel (--server also stops DSH there)
- *   dsh-remote doctor <alias>  check everything
- *   dsh-remote share-browser <alias>  let agents there use the browser here (--off: no longer)
- *   dsh-remote quit-with-app <alias>  run DSH there only while the app runs (--off: always)
- *   dsh-remote upgrade <alias> follow a new DSH version
- *   dsh-remote remove <alias>  stop everything and forget the host
+ *   dsh-remote-companion setup <alias>   install DSH on the host and copy your model settings
+ *   dsh-remote-companion open <alias>    start DSH there if needed and open its window here
+ *   dsh-remote-companion status <alias>  what is running
+ *   dsh-remote-companion stop <alias>    close the window's tunnel (--server also stops DSH there)
+ *   dsh-remote-companion doctor <alias>  check everything
+ *   dsh-remote-companion share-browser <alias>  let agents there use the browser here (--off: no longer)
+ *   dsh-remote-companion quit-with-app <alias>  run DSH there only while the app runs (--off: always)
+ *   dsh-remote-companion upgrade <alias> follow a new DSH version
+ *   dsh-remote-companion remove <alias>  stop everything and forget the host
  *
- * @module @natgurlain/dsh-remote/cli
+ * @module dsh-remote-companion/cli
  */
 
 import { existsSync } from 'node:fs'
@@ -28,7 +28,7 @@ import { dshHome, dshVersion, referenceDsh } from './dsh.ts'
 import { remote, shq } from './exec.ts'
 import {
   companionSocket, hostDshVersion, runningConversations, hostKeyNames, hostLayout, hostPatch, installCompanion, installDsh, installNode, installPnpm, serverState, serverUrl,
-  SERVICE, setBootStart, startServer, stopServer, writeKeys, writeProfile, type HostLayout,
+  SERVICE, setBootStart, startServer, stopServer, writeAccountCredentials, writeKeys, writeProfile, type HostLayout,
 } from './host.ts'
 import { addHostToProfile, packSelf, quitsWithApp, removeHostFromProfile, switchInProfile } from './app.ts'
 import { readKeys, readModelSetup } from './models.ts'
@@ -53,7 +53,7 @@ export interface State {
 }
 
 function validAlias(alias: string | undefined): string {
-  if (alias === undefined || !/^[a-zA-Z0-9][a-zA-Z0-9_.@-]*$/.test(alias)) throw new Error('give an OpenSSH host alias from your ssh config, e.g. `dsh-remote open myserver`')
+  if (alias === undefined || !/^[a-zA-Z0-9][a-zA-Z0-9_.@-]*$/.test(alias)) throw new Error('give an OpenSSH host alias from your ssh config, e.g. `dsh-remote-companion open myserver`')
   return alias
 }
 
@@ -66,7 +66,7 @@ function stateDir(alias: string): string {
 
 async function readState(alias: string): Promise<State> {
   const path = join(stateDir(alias), 'state.json')
-  if (!existsSync(path)) throw new Error(`${alias} is not set up; run \`dsh-remote setup ${alias}\``)
+  if (!existsSync(path)) throw new Error(`${alias} is not set up; run \`dsh-remote-companion setup ${alias}\``)
   return JSON.parse(await readFile(path, 'utf8')) as State
 }
 
@@ -92,7 +92,7 @@ interface SetupOptions {
   version?: string | undefined
   /** true: copy without asking; false: never copy; undefined: ask. */
   copyKeys?: boolean | undefined
-  /** DSH profile here whose dsh-remote plugin gets the host (default desktop). */
+  /** DSH profile here whose dsh-remote-companion plugin gets the host (default desktop). */
   appProfile?: string | undefined
   /** Copy only these keys (default: every key the model settings name). */
   keys?: string[] | undefined
@@ -134,6 +134,9 @@ async function setup(alias: string, options: SetupOptions): Promise<State> {
   const fromProfile = options.fromProfile ?? 'desktop'
   const models = await readModelSetup(dshHome(), fromProfile)
   if (models.rows.length === 0) process.stderr.write(`! no model settings found in your ${fromProfile} profile; DSH on ${alias} starts with its defaults\n`)
+  if (models.account !== undefined && models.account.credentials === undefined) {
+    process.stderr.write(`! your ${fromProfile} profile's default model (${models.account.provider} / ${models.account.model}) signs in with a DeepSeek account, but this machine has no stored DeepSeek account sign-in; DSH on ${alias} will have none either\n`)
+  }
   await writeProfile(alias, layout, version, hostPatch(models.patch, layout, version))
   step(`copied your model settings from the ${fromProfile} profile`)
   await installCompanion(alias, layout, version, await packSelf(), step)
@@ -173,11 +176,15 @@ async function setup(alias: string, options: SetupOptions): Promise<State> {
   // This machine: the ssh config the app's connection uses, and the host in the desktop plugin's config.
   await writeTunnelConfig(alias, stateDir(alias))
   const patchFile = await addHostToProfile(dshHome(), options.appProfile ?? 'desktop', { alias, socket: companionSocket(layout), modelsFrom: fromProfile })
-  step(`added ${alias} to the dsh-remote plugin in ${patchFile}`)
+  step(`added ${alias} to the dsh-remote-companion plugin in ${patchFile}`)
 
   // DSH on the host, (re)started so it serves the new version, settings, keys and companion.
   const server = await serverState(alias, layout)
   if (server.running) await stopServer(alias, layout)
+  if (models.account?.credentials !== undefined) {
+    await writeAccountCredentials(alias, layout, models.account.credentials)
+    step(`copied your DeepSeek account sign-in to ${alias}`)
+  }
   step(`starting DSH ${version} on ${alias}`)
   const withApp = await quitsWithApp(dshHome(), options.appProfile ?? 'desktop', alias)
   const how = await startServer(alias, layout, version, state.port, state.workspace, !withApp)
@@ -188,7 +195,7 @@ async function setup(alias: string, options: SetupOptions): Promise<State> {
 async function open(alias: string, browser?: string): Promise<void> {
   const state = await readState(alias)
   const here = await dshVersion(referenceDsh()).catch(() => undefined)
-  if (here !== undefined && here !== state.version) process.stderr.write(`! your DSH is ${here}; ${alias} runs ${state.version}. \`dsh-remote upgrade ${alias}\` follows it.\n`)
+  if (here !== undefined && here !== state.version) process.stderr.write(`! your DSH is ${here}; ${alias} runs ${state.version}. \`dsh-remote-companion upgrade ${alias}\` follows it.\n`)
   const layout = hostLayout(state.home)
   const server = await serverState(alias, layout)
   if (server.running && (server.port !== state.port || server.version !== state.version)) {
@@ -206,7 +213,7 @@ async function open(alias: string, browser?: string): Promise<void> {
   const url = await serverUrl(alias, layout, state.port)
   const used = await openWindow(url, browser)
   out(`DSH on ${alias} is open in ${used}. It keeps running there when you close the window or this machine sleeps;`)
-  out(`\`dsh-remote open ${alias}\` reconnects, \`dsh-remote stop ${alias} --server\` stops it.`)
+  out(`\`dsh-remote-companion open ${alias}\` reconnects, \`dsh-remote-companion stop ${alias} --server\` stops it.`)
 }
 
 async function status(alias: string): Promise<boolean> {
@@ -242,19 +249,19 @@ async function doctor(alias: string): Promise<boolean> {
   const here = await dshVersion(referenceDsh()).catch(() => undefined)
   report(here === undefined || here === state.version, here === undefined
     ? `no DSH found here; ${alias} runs ${state.version}`
-    : here === state.version ? `DSH ${here} here and on ${alias}` : `DSH is ${here} here but ${state.version} on ${alias}: run \`dsh-remote upgrade ${alias}\``)
+    : here === state.version ? `DSH ${here} here and on ${alias}` : `DSH is ${here} here but ${state.version} on ${alias}: run \`dsh-remote-companion upgrade ${alias}\``)
   const facts = await preflight(alias).catch((error: unknown) => { report(false, error instanceof Error ? error.message : String(error)); return undefined })
   if (facts === undefined) return false
   report(true, `${alias} reachable (${facts.os}-${facts.arch}${facts.glibc === undefined ? '' : `, glibc ${facts.glibc}`})`)
   const layout = hostLayout(state.home)
   const installed = await hostDshVersion(alias, layout, state.version)
-  report(installed === state.version, installed === state.version ? `DSH ${installed} installed on ${alias}` : `DSH ${state.version} is missing on ${alias}: run \`dsh-remote setup ${alias}\``)
+  report(installed === state.version, installed === state.version ? `DSH ${installed} installed on ${alias}` : `DSH ${state.version} is missing on ${alias}: run \`dsh-remote-companion setup ${alias}\``)
   const models = await readModelSetup(dshHome(), state.fromProfile)
   const keys = new Set(await hostKeyNames(alias, layout))
   const absent = models.keyNames.filter((name) => !keys.has(name))
   report(absent.length === 0, absent.length === 0
     ? `model keys on ${alias}: ${[...keys].join(', ') || '(none needed)'}`
-    : `missing on ${alias}: ${absent.join(', ')}; run \`dsh-remote setup ${alias} --copy-keys\``)
+    : `missing on ${alias}: ${absent.join(', ')}; run \`dsh-remote-companion setup ${alias} --copy-keys\``)
   report((await remote(alias, `test -d ${shq(state.workspace)}`)).code === 0, `workspace ${state.workspace}`)
   report(facts.rg !== undefined, facts.rg === undefined ? `ripgrep is not installed on ${alias}: glob, grep and file search fail` : `ripgrep ${facts.rg}`)
   if (facts.os === 'linux') {
@@ -262,14 +269,14 @@ async function doctor(alias: string): Promise<boolean> {
     report(sandbox.code === 0, sandbox.code === 0 ? 'bubblewrap can confine commands' : `bubblewrap cannot confine commands: ${sandbox.stdout.trim() || 'not installed'}`)
   }
   const server = await serverState(alias, layout)
-  report(server.running, server.running ? `DSH runs on ${alias} (${server.version ?? '?'}, port ${String(server.port ?? '?')})` : `DSH is not running on ${alias}: run \`dsh-remote upgrade ${alias}\``)
+  report(server.running, server.running ? `DSH runs on ${alias} (${server.version ?? '?'}, port ${String(server.port ?? '?')})` : `DSH is not running on ${alias}: run \`dsh-remote-companion upgrade ${alias}\``)
   if (server.running) {
     const withApp = await quitsWithApp(dshHome(), 'desktop', alias)
     if (server.service === true) {
       const linger = (await remote(alias, 'loginctl show-user "$USER" -p Linger --value 2>/dev/null')).stdout.trim() === 'yes'
       report(linger, linger ? `it runs as ${SERVICE} with linger: it ${withApp ? 'starts and stops with the app' : 'starts at boot'}` : `it runs as ${SERVICE} without linger: it stops when you log out of ${alias} (loginctl enable-linger)`)
     } else {
-      out(`· it runs with nohup: it survives logout, not a reboot (\`dsh-remote upgrade ${alias}\` moves it to a systemd user service where the host has one)`)
+      out(`· it runs with nohup: it survives logout, not a reboot (\`dsh-remote-companion upgrade ${alias}\` moves it to a systemd user service where the host has one)`)
     }
     const running = await runningConversations(alias, layout)
     report(running !== undefined, running === undefined
@@ -295,15 +302,15 @@ async function removeHost(alias: string, yes: boolean): Promise<void> {
 }
 
 const USAGE = [
-  'usage: dsh-remote setup <alias> [--workspace <dir>] [--port <n>] [--from-profile <name>] [--copy-keys | --no-copy-keys] [--keys A,B] [--force]',
-  '       dsh-remote open <alias> [--browser <name>]',
-  '       dsh-remote status <alias>',
-  '       dsh-remote stop <alias> [--server]',
-  '       dsh-remote doctor <alias>',
-  '       dsh-remote share-browser <alias> [--off]',
-  '       dsh-remote quit-with-app <alias> [--off]',
-  '       dsh-remote upgrade <alias> [--force]',
-  '       dsh-remote remove <alias> --yes',
+  'usage: dsh-remote-companion setup <alias> [--workspace <dir>] [--port <n>] [--from-profile <name>] [--copy-keys | --no-copy-keys] [--keys A,B] [--force]',
+  '       dsh-remote-companion open <alias> [--browser <name>]',
+  '       dsh-remote-companion status <alias>',
+  '       dsh-remote-companion stop <alias> [--server]',
+  '       dsh-remote-companion doctor <alias>',
+  '       dsh-remote-companion share-browser <alias> [--off]',
+  '       dsh-remote-companion quit-with-app <alias> [--off]',
+  '       dsh-remote-companion upgrade <alias> [--force]',
+  '       dsh-remote-companion remove <alias> --yes',
 ]
 
 export async function main(argv: readonly string[]): Promise<number> {
@@ -342,7 +349,7 @@ export async function main(argv: readonly string[]): Promise<number> {
       const alias = validAlias(aliasArg)
       await setup(alias, { workspace: values.workspace, port, fromProfile: values['from-profile'], version: values['dsh-version'], copyKeys, keys, force: values.force === true })
       out(`${alias} is ready. Restart the DSH app: its conversations appear in the sidebar under "${alias} · …".`)
-      out(`(\`dsh-remote open ${alias}\` also opens the host's own DSH window.)`)
+      out(`(\`dsh-remote-companion open ${alias}\` also opens the host's own DSH window.)`)
       return 0
     }
     case 'open':
@@ -360,7 +367,7 @@ export async function main(argv: readonly string[]): Promise<number> {
       await switchInProfile(dshHome(), 'desktop', alias, 'shareBrowser', values.off !== true)
       out(values.off === true
         ? `Agents on ${alias} can no longer use the browser here.`
-        : `Agents on ${alias} can use the browser here, with your logins, through dsh-browser-agent. It asks before it acts as that conversation's permission setting says. To stop: dsh-remote share-browser ${alias} --off`)
+        : `Agents on ${alias} can use the browser here, with your logins, through dsh-browser-agent. It asks before it acts as that conversation's permission setting says. To stop: dsh-remote-companion share-browser ${alias} --off`)
       return 0
     }
     case 'quit-with-app': {
@@ -371,7 +378,7 @@ export async function main(argv: readonly string[]): Promise<number> {
       await switchInProfile(dshHome(), 'desktop', alias, 'quitWithApp', on)
       if (!on) await setBootStart(alias, true)
       out(on
-        ? `DSH on ${alias} now starts when the app connects and stops when the app quits, which ends conversations still working there. It goes on while this machine sleeps or is offline. To undo: dsh-remote quit-with-app ${alias} --off`
+        ? `DSH on ${alias} now starts when the app connects and stops when the app quits, which ends conversations still working there. It goes on while this machine sleeps or is offline. To undo: dsh-remote-companion quit-with-app ${alias} --off`
         : `DSH on ${alias} keeps running when the app quits, and starts at boot.`)
       return 0
     }
@@ -379,7 +386,7 @@ export async function main(argv: readonly string[]): Promise<number> {
       const alias = validAlias(aliasArg)
       const previous = await readState(alias)
       await setup(alias, { workspace: values.workspace ?? previous.workspace, port: port ?? previous.port, fromProfile: values['from-profile'] ?? previous.fromProfile, version: values['dsh-version'], copyKeys, keys, force: values.force === true })
-      out(`${alias} follows your DSH now. Open it with:\n  dsh-remote open ${alias}`)
+      out(`${alias} follows your DSH now. Open it with:\n  dsh-remote-companion open ${alias}`)
       return 0
     }
     case 'remove':
@@ -392,7 +399,7 @@ export async function main(argv: readonly string[]): Promise<number> {
 
 if (process.env.VITEST === undefined) {
   void main(process.argv.slice(2)).then((code) => { process.exitCode = code }, (error: unknown) => {
-    process.stderr.write(`dsh-remote: ${error instanceof Error ? error.message : String(error)}\n`)
+    process.stderr.write(`dsh-remote-companion: ${error instanceof Error ? error.message : String(error)}\n`)
     process.exitCode = 1
   })
 }

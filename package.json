@@ -1,7 +1,7 @@
 {
-  "name": "@natgurlain/dsh-remote",
+  "name": "dsh-remote-companion",
   "description": "Work on SSH hosts from the DeepSeek Harness desktop app, like Claude Code's SSH sessions: the host's conversations appear in the app's sidebar and Conversation UI",
-  "version": "0.5.4",
+  "version": "0.6.1",
   "author": "Nat Gurlain",
   "license": "MIT",
   "homepage": "https://github.com/natgurlain/dsh-remote#readme",
@@ -28,7 +28,7 @@
     "dsh": ">=0.2.3-alpha.4 <0.4.0-0"
   },
   "bin": {
-    "dsh-remote": "lib/cli.js"
+    "dsh-remote-companion": "bin/dsh-remote-companion"
   },
   "exports": {
     ".": {
@@ -47,6 +47,7 @@
     }
   },
   "files": [
+    "bin/*",
     "lib/*.js",
     "lib/types/**/*.d.ts",
     "src",
@@ -64,13 +65,14 @@
     "yaml": "^2.9.1"
   },
   "devDependencies": {
+    "@deepseek-ai/cordis": "4.2.1",
+    "@deepseek-ai/dsh-session": "0.3.0-rc.3",
+    "@deepseek-ai/dsh-session-data": "0.3.0-rc.3",
+    "@deepseek-ai/schemastery": "~3.20.0",
     "@types/node": "^22.20.0",
     "tsdown": "0.22.2",
     "typescript": "^6.0.3",
-    "vitest": "^4.1.11",
-    "@deepseek-ai/schemastery": "~3.20.0-alpha.3",
-    "@deepseek-ai/dsh-session": "0.2.3-alpha.4",
-    "@deepseek-ai/dsh-session-data": "0.2.3-alpha.4"
+    "vitest": "^4.1.11"
   },
   "dsh": {
     "manifestVersion": 1,
@@ -81,8 +83,8 @@
   "main": "lib/index.js",
   "types": "lib/types/index.d.ts",
   "peerDependencies": {
-    "@deepseek-ai/schemastery": "~3.20.0-alpha.3",
-    "@deepseek-ai/dsh-session": ">=0.2.3-alpha.4 <0.3.0-0",
-    "@deepseek-ai/dsh-session-data": ">=0.2.3-alpha.4 <0.3.0-0"
+    "@deepseek-ai/dsh-session": ">=0.2.3-alpha.4 <0.4.0-0",
+    "@deepseek-ai/dsh-session-data": ">=0.2.3-alpha.4 <0.4.0-0",
+    "@deepseek-ai/schemastery": "~3.20.0-alpha.3"
   }
 }

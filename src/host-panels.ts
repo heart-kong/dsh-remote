@@ -7,7 +7,7 @@
  * Watches and terminals belong to the app connection that opened them: their
  * pushes go only there, and they end when it disconnects.
  *
- * @module @natgurlain/dsh-remote/host-panels
+ * @module dsh-remote-companion/host-panels
  */
 
 import { randomUUID } from 'node:crypto'

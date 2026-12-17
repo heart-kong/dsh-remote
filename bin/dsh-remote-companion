@@ -1,0 +1,47 @@
+#!/bin/sh
+# Run the dsh-remote-companion CLI with the Node.js that ships inside the DeepSeek
+# Harness desktop app, so this machine needs no system node, npm or pnpm.
+# If the app lives somewhere else, set DSH_NODE_EXECUTABLE to its runtime's
+# node (or to the app's MacOS executable, which is used as Node).
+
+script=$0
+while [ -L "$script" ]; do
+  dir=$(CDPATH= cd -- "$(dirname -- "$script")" && pwd -P) || exit 1
+  target=$(readlink "$script") || exit 1
+  case "$target" in
+    /*) script=$target ;;
+    *) script=$dir/$target ;;
+  esac
+done
+dir=$(CDPATH= cd -- "$(dirname -- "$script")" && pwd -P) || exit 1
+entry="$dir/../lib/cli.js"
+
+if [ -n "${DSH_NODE_EXECUTABLE:-}" ] && [ -x "$DSH_NODE_EXECUTABLE" ]; then
+  ELECTRON_RUN_AS_NODE=1
+  export ELECTRON_RUN_AS_NODE
+  exec "$DSH_NODE_EXECUTABLE" "$entry" "$@"
+fi
+
+case "$(uname -s 2>/dev/null)" in
+  Darwin)
+    for app in "${HOME:-/nonexistent}/Applications/DeepSeek Harness.app" "/Applications/DeepSeek Harness.app"; do
+      node="$app/Contents/Resources/runtime/primary-runtime/dependencies/node/bin/node"
+      if [ -x "$node" ]; then
+        exec "$node" "$entry" "$@"
+      fi
+      node="$app/Contents/MacOS/DeepSeek Harness"
+      if [ -x "$node" ]; then
+        ELECTRON_RUN_AS_NODE=1
+        export ELECTRON_RUN_AS_NODE
+        exec "$node" "$entry" "$@"
+      fi
+    done
+    ;;
+esac
+
+if command -v node >/dev/null 2>&1; then
+  exec node "$entry" "$@"
+fi
+
+echo "dsh-remote-companion: no Node.js found. Install the DeepSeek Harness desktop app in /Applications, or set DSH_NODE_EXECUTABLE." >&2
+exit 127

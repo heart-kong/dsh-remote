@@ -18,7 +18,7 @@ concurrency:
 
 env:
   TAG: ${{ github.ref_name }}
-  PACKAGE: '@natgurlain/dsh-remote'
+  PACKAGE: 'dsh-remote-companion'
 
 jobs:
   build:
@@ -48,7 +48,7 @@ jobs:
         run: |
           mkdir release
           pnpm pack --pack-destination release
-          mv release/*.tgz "release/dsh-remote-plugin-$TAG.tgz"
+          mv release/*.tgz "release/dsh-remote-companion-plugin-$TAG.tgz"
           cd release && sha256sum * > SHA256SUMS && cat SHA256SUMS
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
@@ -108,14 +108,14 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
-        run: gh release download "$TAG" --dir release --pattern "dsh-remote-plugin-$TAG.tgz" --pattern SHA256SUMS
+        run: gh release download "$TAG" --dir release --pattern "dsh-remote-companion-plugin-$TAG.tgz" --pattern SHA256SUMS
       - name: Verify its checksum
         working-directory: release
         run: sha256sum -c --ignore-missing SHA256SUMS
       - name: Publish to npm
         run: |
           version="${TAG#v}"
-          tarball="./release/dsh-remote-plugin-$TAG.tgz"
+          tarball="./release/dsh-remote-companion-plugin-$TAG.tgz"
           npm_version="$(npm --version)"
           if [ "$(printf '%s\n' 11.5.1 "$npm_version" | sort -V | head -n 1)" != 11.5.1 ]; then
             echo "::error::npm $npm_version is too old for trusted publishing (needs 11.5.1)"

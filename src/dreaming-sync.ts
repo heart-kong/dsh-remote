@@ -9,12 +9,12 @@
  * turns its automatic dreams off) and follows these files as they change.
  *
  * Only what the host lacks is sent, in small pieces, one after the other:
- * everything else dsh-remote does uses the same connection, and one large
+ * everything else dsh-remote-companion does uses the same connection, and one large
  * message on a slow link holds up the chats and SSH's own keepalive, which
  * then ends the connection. Pieces that arrived are kept, so a transfer that
  * was cut off goes on where it stopped.
  *
- * @module @natgurlain/dsh-remote/dreaming-sync
+ * @module dsh-remote-companion/dreaming-sync
  */
 
 import { createHash } from 'node:crypto'

@@ -8,7 +8,7 @@
  * plugins that set up local Agents on `agent/created` (tools, models,
  * reviewers) leave it alone.
  *
- * @module @natgurlain/dsh-remote/remote-agent
+ * @module dsh-remote-companion/remote-agent
  */
 
 import type { HostConnection } from './connection.ts'
@@ -91,7 +91,7 @@ export class RemoteAgent {
     const content = Array.isArray(message.content) ? message.content : []
     void this.connection.request('session.prompt', {
       sessionId: this.id,
-      requestId: `dsh-remote-${crypto.randomUUID()}`,
+      requestId: `dsh-remote-companion-${crypto.randomUUID()}`,
       content: JSON.parse(JSON.stringify(content)) as unknown,
       mode,
     }).catch(() => undefined)

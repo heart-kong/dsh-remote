@@ -10,7 +10,7 @@ import { applyMemory, DreamingSync, keepMemory, memoryHashes, PIECE_BYTES, readM
 import { applyModels } from '../src/model-sync.ts'
 import { applyPlugins, packageContents, packPlugin, planOf, PluginSync, readPluginSetup, storeTarball, tarballPath, type PluginPlan } from '../src/plugin-sync.ts'
 
-const temp = (): string => mkdtempSync(join(tmpdir(), 'dsh-remote-plugins-'))
+const temp = (): string => mkdtempSync(join(tmpdir(), 'dsh-remote-companion-plugins-'))
 const write = (path: string, text: string): void => { mkdirSync(join(path, '..'), { recursive: true }); writeFileSync(path, text) }
 
 /** A desktop profile here: built-ins (one of them only in the app), this plugin, the browser bridge, dsh-dreaming from npm, one plugin from a folder. */
@@ -26,9 +26,9 @@ function desktopHome(): { home: string; folder: string } {
   const profile = join(home, 'profiles', 'desktop')
   write(join(profile, 'package.json'), JSON.stringify({
     name: 'dsh-profile-desktop',
-    dsh: { profile: { bundles: ['@deepseek-ai/dsh-base', '@deepseek-ai/dsh-desktop-host', '@natgurlain/dsh-remote', '@natgurlain/dsh-browser-agent', '@natgurlain/dsh-dreaming', '@me/my-plugin'] } },
+    dsh: { profile: { bundles: ['@deepseek-ai/dsh-base', '@deepseek-ai/dsh-desktop-host', 'dsh-remote-companion', '@natgurlain/dsh-browser-agent', '@natgurlain/dsh-dreaming', '@me/my-plugin'] } },
     dependencies: {
-      '@natgurlain/dsh-remote': 'file:/x/dsh-remote.tgz',
+      'dsh-remote-companion': 'file:/x/dsh-remote-companion.tgz',
       '@natgurlain/dsh-browser-agent': 'link:/x/browser',
       '@natgurlain/dsh-dreaming': '^0.3.3',
       '@me/my-plugin': `link:${folder}`,
@@ -48,8 +48,8 @@ function desktopHome(): { home: string; folder: string } {
     '- id: mine',
     '  name: "@me/my-plugin/sub"',
     '  config: { a: 1 }',
-    '- id: dsh-remote',
-    '  name: "@natgurlain/dsh-remote"',
+    '- id: dsh-remote-companion',
+    '  name: "dsh-remote-companion"',
     '',
   ].join('\n'))
   return { home, folder }
@@ -59,8 +59,8 @@ function desktopHome(): { home: string; folder: string } {
 function hostHome(): string {
   const home = temp()
   const profile = join(home, 'profiles', 'web')
-  write(join(profile, 'package.json'), JSON.stringify({ name: 'dsh-profile-web', dependencies: { '@natgurlain/dsh-remote': 'file:/c.tgz' }, dsh: { profile: { bundles: ['@deepseek-ai/dsh-base', '@deepseek-ai/dsh-web-app', '@host/own'] } } }))
-  write(join(profile, 'cordis.patch.yml'), '- id: llm-a\n  name: "@deepseek-ai/dsh-llm-pi-ai"\n- insert:\n    - id: dsh-remote-host\n      name: \'@natgurlain/dsh-remote/host\'\n')
+  write(join(profile, 'package.json'), JSON.stringify({ name: 'dsh-profile-web', dependencies: { 'dsh-remote-companion': 'file:/c.tgz' }, dsh: { profile: { bundles: ['@deepseek-ai/dsh-base', '@deepseek-ai/dsh-web-app', '@host/own'] } } }))
+  write(join(profile, 'cordis.patch.yml'), '- id: llm-a\n  name: "@deepseek-ai/dsh-llm-pi-ai"\n- insert:\n    - id: dsh-remote-companion-host\n      name: \'dsh-remote-companion/host\'\n')
   return home
 }
 
@@ -99,17 +99,17 @@ describe('plugin sync', () => {
 
   it('sends this package as the companion: its code, not its bundle or settings', async () => {
     const { home } = desktopHome()
-    const self = join(home, 'profiles', 'desktop', 'node_modules', '@natgurlain', 'dsh-remote')
-    write(join(self, 'package.json'), JSON.stringify({ name: '@natgurlain/dsh-remote', version: '9.9.9', files: ['lib'] }))
+    const self = join(home, 'profiles', 'desktop', 'node_modules', 'dsh-remote-companion')
+    write(join(self, 'package.json'), JSON.stringify({ name: 'dsh-remote-companion', version: '9.9.9', files: ['lib'] }))
     write(join(self, 'lib', 'index.js'), 'export const v = 1\n')
     const setup = await readPluginSetup(home, 'desktop')
-    const companionPackage = setup?.plugins.find((p) => p.name === '@natgurlain/dsh-remote')
+    const companionPackage = setup?.plugins.find((p) => p.name === 'dsh-remote-companion')
     expect(companionPackage?.source).toEqual({ kind: 'tarball', hash: (await packageContents(self)).hash })
-    // The host's profile lists dsh-remote itself; this machine's settings row (its hosts) stays here.
-    expect(setup?.bundles).not.toContain('@natgurlain/dsh-remote')
-    expect(planOf(setup!).rows).not.toContain('dsh-remote')
+    // The host's profile lists dsh-remote-companion itself; this machine's settings row (its hosts) stays here.
+    expect(setup?.bundles).not.toContain('dsh-remote-companion')
+    expect(planOf(setup!).rows).not.toContain('dsh-remote-companion')
     // The same code is the same hash, so an unchanged companion is never reinstalled.
-    expect((await readPluginSetup(home, 'desktop'))?.plugins.find((p) => p.name === '@natgurlain/dsh-remote')?.source).toEqual(companionPackage?.source)
+    expect((await readPluginSetup(home, 'desktop'))?.plugins.find((p) => p.name === 'dsh-remote-companion')?.source).toEqual(companionPackage?.source)
 
     // On the host: installing it keeps the host's own bundle entry, and a new version changes the patch.
     const host = hostHome()
@@ -118,17 +118,17 @@ describe('plugin sync', () => {
     const plan = planOf(setup!)
     const hash = (companionPackage!.source as { hash: string }).hash
     const bytes = await packPlugin(companionPackage!)
-    await storeTarball(host, '@natgurlain/dsh-remote', hash, createHash('sha256').update(bytes).digest('hex'), bytes.toString('base64'))
-    for (const other of plan.packages.filter((p) => p.source.kind === 'tarball' && p.name !== '@natgurlain/dsh-remote')) {
+    await storeTarball(host, 'dsh-remote-companion', hash, createHash('sha256').update(bytes).digest('hex'), bytes.toString('base64'))
+    for (const other of plan.packages.filter((p) => p.source.kind === 'tarball' && p.name !== 'dsh-remote-companion')) {
       const data = Buffer.from(other.name)
       await storeTarball(host, other.name, (other.source as { hash: string }).hash, createHash('sha256').update(data).digest('hex'), data.toString('base64'))
     }
     const applied = await applyPlugins({ home: host }, companion, plan, options)
-    expect(applied.installed).toContain('@natgurlain/dsh-remote')
-    expect(calls[0]).toContain(tarballPath(host, '@natgurlain/dsh-remote', hash))
+    expect(applied.installed).toContain('dsh-remote-companion')
+    expect(calls[0]).toContain(tarballPath(host, 'dsh-remote-companion', hash))
     const bundles = (): string[] => (JSON.parse(readFileSync(join(host, 'profiles', 'web', 'package.json'), 'utf8')) as { dsh: { profile: { bundles: string[] } } }).dsh.profile.bundles
-    expect(bundles()).not.toContain('@natgurlain/dsh-remote')
-    expect(readFileSync(join(host, 'profiles', 'web', 'cordis.patch.yml'), 'utf8')).toContain(`@natgurlain/dsh-remote@tgz:${hash}`)
+    expect(bundles()).not.toContain('dsh-remote-companion')
+    expect(readFileSync(join(host, 'profiles', 'web', 'cordis.patch.yml'), 'utf8')).toContain(`dsh-remote-companion@tgz:${hash}`)
   })
 
   it('packs a folder plugin like npm does, with a stable content hash', async () => {
@@ -179,7 +179,7 @@ describe('plugin sync', () => {
     expect(manifest().dsh.profile.bundles).toEqual(['@deepseek-ai/dsh-base', '@deepseek-ai/dsh-web-app', '@host/own', '@natgurlain/dsh-dreaming', '@me/my-plugin'])
     const patch = (): string => readFileSync(join(host, 'profiles', 'web', 'cordis.patch.yml'), 'utf8')
     // Model rows (from before syncs kept them apart), plugin rows, then the companion.
-    expect((parse(patch()) as Array<{ id?: string; insert?: Array<{ id: string }> }>).map((row) => row.id ?? row.insert?.[0]?.id)).toEqual(['llm-a', 'dreaming', 'dsh-remote-host'])
+    expect((parse(patch()) as Array<{ id?: string; insert?: Array<{ id: string }> }>).map((row) => row.id ?? row.insert?.[0]?.id)).toEqual(['llm-a', 'dreaming', 'dsh-remote-companion-host'])
 
     // Nothing changed: nothing runs.
     calls.length = 0
@@ -205,7 +205,7 @@ describe('plugin sync', () => {
 
     // A model change keeps the plugin rows.
     await applyModels(host, companion, '- id: llm-b\n  name: x\n', [])
-    expect((parse(patch()) as Array<{ id?: string; insert?: Array<{ id: string }> }>).map((row) => row.id ?? row.insert?.[0]?.id)).toEqual(['llm-b', 'dreaming', 'dsh-remote-host'])
+    expect((parse(patch()) as Array<{ id?: string; insert?: Array<{ id: string }> }>).map((row) => row.id ?? row.insert?.[0]?.id)).toEqual(['llm-b', 'dreaming', 'dsh-remote-companion-host'])
 
     // This machine could not read my-plugin this time: the host keeps it.
     calls.length = 0

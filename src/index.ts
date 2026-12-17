@@ -1,13 +1,13 @@
 /**
- * `@natgurlain/dsh-remote`: work on SSH hosts from the DeepSeek Harness
+ * `dsh-remote-companion`: work on SSH hosts from the DeepSeek Harness
  * desktop app, the way Claude Code's SSH sessions work. Install it in the
- * desktop profile; `dsh-remote setup <alias>` prepares each host (DSH and the
+ * desktop profile; `dsh-remote-companion setup <alias>` prepares each host (DSH and the
  * companion plugin there) and adds it to this plugin's config.
  *
  * For every configured host this plugin keeps one SSH connection and mirrors
  * the host's conversations into the app's sidebar and Conversation UI.
  *
- * @module @natgurlain/dsh-remote
+ * @module dsh-remote-companion
  */
 
 import { appendFileSync, mkdirSync } from 'node:fs'
@@ -17,6 +17,7 @@ import z from '@deepseek-ai/schemastery'
 import { checkSessionLog } from '@deepseek-ai/dsh-session'
 import { ArraySessionData, type SessionDataService } from '@deepseek-ai/dsh-session-data'
 import { HostConnection } from './connection.ts'
+import { LocalQuestionTimeouts, type LocalQuestions } from './interactions.ts'
 import { LINK_SERVICE, linkHost, PluginLink, type LinkConnection } from './link.ts'
 import { Mirror, type MirrorHost, type MirrorLog } from './mirror.ts'
 import { ModelSync } from './model-sync.ts'
@@ -30,7 +31,7 @@ import { cancelQuit, quitWithApp, START_COMMAND } from './quit.ts'
 import { Router, type ReceiptReader, type RoutedHost } from './router.ts'
 import { PortForwarder, TerminalHub } from './panels.ts'
 
-export const name = 'dsh-remote'
+export const name = 'dsh-remote-companion'
 export const inject = ['sessions', 'workspaceRegistry', 'agents', 'sessionController']
 
 /** The channel dsh-browser-agent serves here: the user's browser, with their logins. */
@@ -103,6 +104,7 @@ export function mirrorData(log: MirrorLog, service?: SessionDataService): ArrayS
 interface Ctx {
   sessions: MirrorHost['sessions']
   get(name: string): unknown
+  on(event: string, listener: (...args: never[]) => unknown, options?: { prepend?: boolean }): () => void
   emit(name: string, payload: unknown): void
   effect(setup: () => () => void, label?: string): void
   provide(name: string, value: unknown): unknown
@@ -111,8 +113,13 @@ interface Ctx {
 
 export function apply(rawCtx: unknown, config: Config): void {
   const ctx = rawCtx as Ctx
-  const logger = ctx.logger('dsh-remote')
-  const root = config.root ?? join(process.env.DSH_HOME ?? join(homedir(), '.dsh'), 'remote')
+  const logger = ctx.logger('dsh-remote-companion')
+  // Host questions with a blocking deadline count it down on the app's own card;
+  // the card's hold has to travel back to the host's deadline (DSH 0.3).
+  const questionTimeouts = new LocalQuestionTimeouts(ctx, (message) => logger.warn(message))
+  ctx.effect(() => () => { questionTimeouts.dispose() }, 'dsh-remote-companion: question timeouts')
+  const dshHome = process.env.DSH_HOME ?? join(homedir(), '.dsh')
+  const root = config.root ?? join(dshHome, 'remote')
   const routed: RoutedHost[] = []
   // Calls between plugins here and on the hosts (link.ts), as a service for plugins here.
   const link = new PluginLink('app')
@@ -137,7 +144,7 @@ export function apply(rawCtx: unknown, config: Config): void {
   // Per host: its history run (`/remote history`) and connection, for the /remote command.
   const histories = new Map<string, HostHistory>()
   const connections = new Map<string, HostConnection>()
-  const router = new Router(root, routed, (message) => { logger.warn(message) }, readReceipt)
+  const router = new Router(root, routed, (message) => { logger.warn(message) }, readReceipt, dshHome)
   for (const host of config.hosts) {
     ctx.effect(() => {
       const stateDir = join(root, host.alias)
@@ -162,19 +169,23 @@ export function apply(rawCtx: unknown, config: Config): void {
         warn: (message) => { logger.warn(message); file('warn', message) },
       })
       const mirror = new Mirror(host.alias, root, connection, {
-        sessions: ctx.sessions,
+        // These services are provided by sibling loader entries and may arrive
+        // after this one; resolve them on use instead of capturing `undefined`
+        // at apply time (which would leave a mirror without a workspace or an
+        // app Agent for the whole life of the plugin).
+        get sessions() { return ctx.sessions },
         // 0.3.0 binds the mirror's data to the mounted sessionData service,
         // resolved per call so a provider restart never leaves a stale binding;
         // 0.2.3's constructor takes the log only and ignores the argument, so
         // the mirror stays detached exactly as before either way.
         sessionData: (log: MirrorLog) => mirrorData(log, ctx.get('sessionData') as SessionDataService | undefined),
-        workspaceRegistry: ctx.get('workspaceRegistry') as MirrorHost['workspaceRegistry'],
-        agents: ctx.get('agents') as MirrorHost['agents'],
+        get workspaceRegistry() { return ctx.get('workspaceRegistry') as MirrorHost['workspaceRegistry'] },
+        get agents() { return ctx.get('agents') as MirrorHost['agents'] },
         emit: (name, payload) => { ctx.emit(name, payload) },
         ask: async (request) => {
-          const questions = ctx.get('userQuestions') as { ask(request: unknown): Promise<never> } | undefined
+          const questions = ctx.get('userQuestions') as LocalQuestions | undefined
           if (questions === undefined) throw new Error('this app has no question cards')
-          return questions.ask(request)
+          return questionTimeouts.ask(questions, request)
         },
         ctx,
         log: (message) => { logger.info(message); file('info', message) },
@@ -188,14 +199,13 @@ export function apply(rawCtx: unknown, config: Config): void {
         name: host.alias,
         forwardedPorts: () => forwarder.ports,
         refuse: (channel) => channel === BROWSER_CHANNEL && host.shareBrowser !== true
-          ? `this computer does not share its browser with ${host.alias} (the user can allow it there: dsh-remote share-browser ${host.alias})`
+          ? `this computer does not share its browser with ${host.alias} (the user can allow it there: dsh-remote-companion share-browser ${host.alias})`
           : undefined,
       })
       connection.onState((state) => {
         if (state === 'connected' && connection.hello !== undefined) router.noteHome(host.alias, connection.hello.home)
       })
       // The host's models follow this machine's.
-      const dshHome = process.env.DSH_HOME ?? join(homedir(), '.dsh')
       const stopModels = new ModelSync(host.alias, connection, dshHome, host.modelsFrom ?? 'desktop',
         (message) => { logger.info(message); file('info', message) },
         (message) => { logger.warn(message); file('warn', message) }).start()
@@ -242,12 +252,10 @@ export function apply(rawCtx: unknown, config: Config): void {
         mirror.dispose()
         void connection.stop()
       }
-    }, `dsh-remote: ${host.alias}`)
+    }, `dsh-remote-companion: ${host.alias}`)
   }
 
   ctx.effect(() => {
-    router.routeSessions(ctx.get('sessionController') as object)
-    router.routeWorkspaces(ctx.get('workspaceRegistry') as object)
     // Some services are mounted by their own loaders after boot: route each once it is there (all optional).
     const timers = new Set<NodeJS.Timeout>()
     let offCommand = (): void => {}
@@ -264,6 +272,17 @@ export function apply(rawCtx: unknown, config: Config): void {
       }
       look()
     }
+    // Loader entries start together, so these two may not be provided yet when
+    // this plugin applies (DSH 0.3 mounts them from its web-app bundle). Look
+    // again until both exist, in dependency order: the session `create` patch
+    // resolves a placeholder workspace through the registry. They are optional
+    // on hosts without that bundle.
+    when('sessionController', (controller: object) => {
+      when('workspaceRegistry', (registry: object) => {
+        router.routeWorkspaces(registry)
+        router.routeSessions(controller)
+      })
+    })
     when('directoryPicker', (picker: { capability(): { kind: string } }) => {
       if (!router.routeFolderBrowser(picker, homedir())) logger.warn('the native folder dialog cannot show SSH folders; the in-app folder browser can')
     })
@@ -295,5 +314,5 @@ export function apply(rawCtx: unknown, config: Config): void {
       offCommand()
       router.dispose()
     }
-  }, 'dsh-remote: routes')
+  }, 'dsh-remote-companion: routes')
 }

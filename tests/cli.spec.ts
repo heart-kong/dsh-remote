@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest'
 import { shq } from '../src/cli/exec.ts'
 import { envFile, hostLayout, mergeKeysCommand } from '../src/cli/host.ts'
 import { execFileSync } from 'node:child_process'
-import { mkdtempSync, readFileSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdtempSync, readFileSync, statSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { keyNames } from '../src/cli/models.ts'
@@ -11,6 +11,7 @@ import { assess, compareVersions, parsePreflight } from '../src/cli/preflight.ts
 import { hasJs, JsExpression, parseEntries, providerRows } from '../src/cli/profile.ts'
 import { tunnelConfig } from '../src/cli/tunnel.ts'
 import { VERSION } from '../src/version.ts'
+import { packSelf } from '../src/cli/app.ts'
 
 const DESKTOP_PATCH = `
 - id: agent-default-model
@@ -45,12 +46,12 @@ describe('model settings carried to the host', () => {
 })
 
 describe('host files', () => {
-  it('keeps everything under ~/.dsh-remote', () => {
+  it('keeps everything under ~/.dsh-remote-companion', () => {
     const layout = hostLayout('/home/u/')
-    expect(layout.base).toBe('/home/u/.dsh-remote')
-    expect(layout.home).toBe('/home/u/.dsh-remote/home')
-    expect(layout.env).toBe('/home/u/.dsh-remote/home/.env')
-    expect(layout.dsh('0.2.2-rc.5').bin).toBe('/home/u/.dsh-remote/dsh-0.2.2-rc.5/node_modules/@deepseek-ai/dsh/lib/bin.js')
+    expect(layout.base).toBe('/home/u/.dsh-remote-companion')
+    expect(layout.home).toBe('/home/u/.dsh-remote-companion/home')
+    expect(layout.env).toBe('/home/u/.dsh-remote-companion/home/.env')
+    expect(layout.dsh('0.2.2-rc.5').bin).toBe('/home/u/.dsh-remote-companion/dsh-0.2.2-rc.5/node_modules/@deepseek-ai/dsh/lib/bin.js')
     expect(() => layout.dsh('0.2; rm -rf /')).toThrow()
   })
 
@@ -147,5 +148,20 @@ describe('key storage on the host', () => {
     execFileSync('sh', ['-c', mergeKeysCommand(layout, ['INKLING_LOCAL_API_KEY'])], { input: envFile({ INKLING_LOCAL_API_KEY: 'new' }) })
     expect(readFileSync(layout.env, 'utf8')).toBe('NEARAI_API_KEY="near"\nINKLING_LOCAL_API_KEY="new"\n')
     expect(() => mergeKeysCommand(layout, ['A|B'])).toThrow()
+  })
+})
+
+describe('packing this package for a host', () => {
+  it('packs itself without npm and keeps the launcher executable', async () => {
+    const file = await packSelf()
+    expect(file).toMatch(new RegExp(`dsh-remote-companion-${VERSION.replace(/\./g, '\\.')}\\.tgz$`))
+    const out = mkdtempSync(join(tmpdir(), 'self-pack-'))
+    execFileSync('tar', ['-xzf', file, '-C', out])
+    const manifest = JSON.parse(readFileSync(join(out, 'package', 'package.json'), 'utf8')) as { bin?: Record<string, string> }
+    expect(manifest.bin).toEqual({ 'dsh-remote-companion': 'bin/dsh-remote-companion' })
+    const launcher = join(out, 'package', 'bin', 'dsh-remote-companion')
+    expect(existsSync(launcher)).toBe(true)
+    expect(statSync(launcher).mode & 0o111).not.toBe(0)
+    expect(readFileSync(launcher, 'utf8')).toContain('DSH_NODE_EXECUTABLE')
   })
 })

@@ -3,7 +3,7 @@
  * itself (agent, tools, sessions, search) runs on the host, and the user's
  * machine only shows its interface through a tunnel.
  *
- * Everything lives under `~/.dsh-remote` on the host and nowhere else:
+ * Everything lives under `~/.dsh-remote-companion` on the host and nowhere else:
  *
  *   node/                  Node.js from nodejs.org (checksum verified)
  *   dsh-<version>/         npm `@deepseek-ai/dsh` at the user's DSH version
@@ -13,7 +13,7 @@
  *
  * A `~/.dsh` the user already has on the host is never touched.
  *
- * @module @natgurlain/dsh-remote/cli/host
+ * @module dsh-remote-companion/cli/host
  */
 
 import { readFileSync } from 'node:fs'
@@ -21,6 +21,7 @@ import { createHash } from 'node:crypto'
 import { remote, remoteOk, run, shq, SSH_OPTIONS, upload } from './exec.ts'
 import { fetchNode } from './node-dist.ts'
 import { composeHostPatch } from '../model-sync.ts'
+import { mergeAccountCredentials, type AccountCredentials } from './models.ts'
 import { SERVICE } from '../quit.ts'
 import type { Preflight } from './preflight.ts'
 
@@ -37,7 +38,7 @@ export interface HostLayout {
 }
 
 export function hostLayout(home: string): HostLayout {
-  const base = `${home.replace(/\/+$/, '')}/.dsh-remote`
+  const base = `${home.replace(/\/+$/, '')}/.dsh-remote-companion`
   return {
     base,
     node: `${base}/node/bin/node`,
@@ -63,7 +64,7 @@ export async function installNode(alias: string, preflight: Preflight, layout: H
   const current = await remote(alias, `${shq(layout.node)} -v`)
   if (current.code === 0 && current.stdout.trim() === `v${node.version}`) return node.version
   log(`installing Node.js ${node.version} on ${alias}`)
-  await remoteOk(alias, `mkdir -p ${shq(layout.base)} && chmod 700 ${shq(layout.base)}`, 'creating ~/.dsh-remote')
+  await remoteOk(alias, `mkdir -p ${shq(layout.base)} && chmod 700 ${shq(layout.base)}`, 'creating ~/.dsh-remote-companion')
   const tarball = `${layout.base}/${node.file}`
   await upload(alias, node.path, tarball)
   await remoteOk(alias, `
@@ -96,7 +97,7 @@ export PATH=${shq(layout.nodeBin)}:$PATH
 export npm_config_cache=${shq(`${layout.base}/npm-cache`)}
 export NODE_OPTIONS=--dns-result-order=ipv4first
 mkdir -p ${shq(dir)} && cd ${shq(dir)}
-printf '{"name":"dsh-remote-host","private":true}\\n' > package.json
+printf '{"name":"dsh-remote-companion-host","private":true}\\n' > package.json
 npm install --save-exact --no-fund --no-audit --loglevel=error ${shq(`@deepseek-ai/dsh@${version}`)} >&2
 `, 'installing DSH')
   if (await hostDshVersion(alias, layout, version) !== version) throw new Error(`DSH ${version} did not install on ${alias}`)
@@ -106,7 +107,7 @@ function dshEnv(layout: HostLayout): string {
   return `export PATH=${shq(`${layout.base}/pnpm/node_modules/.bin`)}:${shq(layout.nodeBin)}:$PATH DSH_HOME=${shq(layout.home)}`
 }
 
-/** pnpm 10 in ~/.dsh-remote/pnpm (DSH's plugin command runs it); skipped when already there. */
+/** pnpm 10 in ~/.dsh-remote-companion/pnpm (DSH's plugin command runs it); skipped when already there. */
 export async function installPnpm(alias: string, layout: HostLayout, log: (line: string) => void): Promise<void> {
   const bin = `${layout.base}/pnpm/node_modules/.bin/pnpm`
   if ((await remote(alias, `[ -x ${shq(bin)} ] && PATH=${shq(layout.nodeBin)}:$PATH ${shq(bin)} --version`)).code === 0) return
@@ -114,7 +115,7 @@ export async function installPnpm(alias: string, layout: HostLayout, log: (line:
   await remoteOk(alias, `
 export PATH=${shq(layout.nodeBin)}:$PATH npm_config_cache=${shq(`${layout.base}/npm-cache`)} NODE_OPTIONS=--dns-result-order=ipv4first
 mkdir -p ${shq(`${layout.base}/pnpm`)} && cd ${shq(`${layout.base}/pnpm`)}
-printf '{"name":"dsh-remote-pnpm","private":true}\\n' > package.json
+printf '{"name":"dsh-remote-companion-pnpm","private":true}\\n' > package.json
 npm install --save-exact --no-fund --no-audit --loglevel=error pnpm@10 >&2
 ${shq(bin)} --version >/dev/null
 `, 'installing pnpm')
@@ -166,6 +167,21 @@ export async function hostKeyNames(alias: string, layout: HostLayout): Promise<s
   return result.stdout.split('\n').map((line) => line.trim()).filter((line) => line !== '')
 }
 
+/**
+ * Copy this machine's DeepSeek account sign-in to the host's credentials file
+ * (`.credentials.yaml`, mode 0600), keeping every other host record. Used by
+ * setup before the host DSH starts; later changes go through its credentials
+ * service in `models.sync`.
+ */
+export async function writeAccountCredentials(alias: string, layout: HostLayout, records: AccountCredentials): Promise<void> {
+  const path = shq(`${layout.home}/.credentials.yaml`)
+  const existing = await remote(alias, `if [ -f ${path} ]; then cat ${path}; fi`)
+  if (existing.code !== 0) throw new Error(`reading the account credentials on ${alias} failed: ${existing.stderr.trim()}`)
+  const merged = mergeAccountCredentials(existing.stdout, records)
+  const result = await run('ssh', [...SSH_OPTIONS, alias, `umask 077 && mkdir -p ${shq(layout.home)} && cat > ${path}.tmp && mv ${path}.tmp ${path}`], { input: merged })
+  if (result.code !== 0) throw new Error(`writing the account credentials on ${alias} failed: ${result.stderr.trim()}`)
+}
+
 export interface ServerState {
   running: boolean
   /** Runs as the systemd user service (it restarts on failure and starts at boot). */
@@ -208,9 +224,9 @@ function unitQuote(value: string): string {
 export function serviceUnit(layout: HostLayout, version: string, port: number, workspace: string, path: string): string {
   const { bin } = layout.dsh(version)
   return [
-    '# Written by dsh-remote setup; `dsh-remote upgrade` rewrites it.',
+    '# Written by dsh-remote-companion setup; `dsh-remote-companion upgrade` rewrites it.',
     '[Unit]',
-    'Description=DeepSeek Harness for dsh-remote',
+    'Description=DeepSeek Harness for dsh-remote-companion',
     'After=network-online.target',
     '',
     '[Service]',
@@ -324,8 +340,8 @@ export async function installCompanion(alias: string, layout: HostLayout, versio
   const { bin } = layout.dsh(version)
   // Named by content: pnpm keeps what it installed from an unchanged file name and version.
   const digest = createHash('sha256').update(readFileSync(tarball)).digest('hex').slice(0, 12)
-  const target = `${layout.base}/packages/dsh-remote-${digest}.tgz`
-  log(`installing the dsh-remote companion into DSH on ${alias}`)
+  const target = `${layout.base}/packages/dsh-remote-companion-${digest}.tgz`
+  log(`installing the dsh-remote-companion plugin into DSH on ${alias}`)
   await remoteOk(alias, `mkdir -p ${shq(`${layout.base}/packages`)}`, 'creating the packages folder')
   await upload(alias, tarball, target)
   await remoteOk(alias, `

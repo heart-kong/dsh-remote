@@ -2,7 +2,7 @@
  * Running things locally and on the SSH host. Remote scripts go to `sh -s`
  * on stdin, so nothing is quoted through the remote login shell twice.
  *
- * @module @natgurlain/dsh-remote/cli/exec
+ * @module dsh-remote-companion/cli/exec
  */
 
 import { spawn } from 'node:child_process'

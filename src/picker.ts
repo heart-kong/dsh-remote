@@ -7,7 +7,7 @@
  * plugin loads with it, mounts the in-app browser where DSH would mount the
  * system dialog, and corrects what the page is told.
  *
- * @module @natgurlain/dsh-remote/picker
+ * @module dsh-remote-companion/picker
  */
 
 interface EntryOptions { id?: string; name: string }
@@ -28,7 +28,7 @@ export const FOLDER_BROWSER = '@deepseek-ai/dsh-host-directory-picker-browse'
 /** Page global DSH's picker reads to choose its surface (`DIRECTORY_PICKER_BACKEND_KEY`). */
 const PAGE_GLOBAL = '__DSH_DIRECTORY_PICKER_BACKEND__'
 
-export const name = 'dsh-remote-picker'
+export const name = 'dsh-remote-companion-picker'
 export const inject = ['loader']
 
 export function apply(ctx: Context): void {
@@ -54,7 +54,7 @@ export function apply(ctx: Context): void {
       if (had) loader.create = original
       else Reflect.deleteProperty(loader, 'create')
     }
-  }, 'dsh-remote: folder browser')
+  }, 'dsh-remote-companion: folder browser')
 
   // This plugin was reloaded or updated while DSH runs: the folder browser mounted before is still there, and the
   // page must go on being told so (the listener of the copy before went with it).

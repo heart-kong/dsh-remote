@@ -15,7 +15,7 @@
  * - Each remote working directory gets a placeholder folder and a workspace
  *   titled "<host> · <folder>", so sessions group as they do on the host.
  *
- * @module @natgurlain/dsh-remote/mirror
+ * @module dsh-remote-companion/mirror
  */
 
 import { mkdirSync, readFileSync, writeFileSync } from 'node:fs'
@@ -56,8 +56,11 @@ export interface MirrorHost {
   agents?: { enter(agent: never): () => void } | undefined
   /** Emit an app event (`agent/status`, `agent/assistant-stream`). */
   emit?: (name: string, payload: unknown) => void
-  /** The app's `userQuestions.ask`: shows DSH's question or approval card and resolves with the user's answer. */
-  ask?: ((request: { agent: unknown; questions: unknown[]; signal: AbortSignal }) => Promise<Answer>) | undefined
+  /**
+   * The app's `userQuestions.ask`: shows DSH's question or approval card and resolves with the user's answer.
+   * `timeoutMs` is a host question's blocking deadline; `onHold` is called when the app's card holds it.
+   */
+  ask?: ((request: { agent: unknown; questions: unknown[]; signal: AbortSignal; timeoutMs?: number; onHold?: () => void }) => Promise<Answer>) | undefined
   /** The plugin's context, exposed as the stand-in Agent's `ctx`. */
   ctx?: unknown
   /** Each event a mirror shows, history included (the router prefetches what the app reads synchronously). */
@@ -185,12 +188,24 @@ export class Mirror {
     const controller = new AbortController()
     this.asking.set(request.id, controller)
     const questions = request.kind === 'approval' ? [approvalQuestion(this.alias, request)] : request.questions
+    const timeoutMs = request.kind === 'questions' ? request.timeout?.remainingMs : undefined
     try {
-      const answer = await this.host.ask({ agent, questions, signal: controller.signal })
+      const answer = await this.host.ask({
+        agent,
+        questions,
+        signal: controller.signal,
+        ...(timeoutMs === undefined ? {} : { timeoutMs }),
+        ...(timeoutMs === undefined ? {} : {
+          onHold: (): void => { void this.connection.request('interaction.hold', { id: request.id }).catch(() => undefined) },
+        }),
+      })
       if (controller.signal.aborted) return
       await reply(request.kind === 'approval' ? { id: request.id, outcome: approvalOutcome(answer) } : { id: request.id, answer })
     } catch (error) {
       if (controller.signal.aborted) return
+      // The app's own countdown ran out first. The host's deadline (or its cancel)
+      // ends the request there; an error reply would show the host's own card instead.
+      if (error instanceof Error && (error as { code?: unknown }).code === 'ASK_TIMED_OUT') return
       await reply({ id: request.id, error: error instanceof Error ? error.message : String(error) })
     } finally {
       if (this.asking.get(request.id) === controller) this.asking.delete(request.id)
@@ -224,8 +239,8 @@ export class Mirror {
   }
 
   /** Make (once) the placeholder and workspace for a host folder; returns the workspace. */
-  async open(remoteCwd: string): Promise<{ placeholder: string; workspace: WorkspaceLike | undefined }> {
-    return this.workspaceFor(remoteCwd)
+  async open(remoteCwd: string, title?: string): Promise<{ placeholder: string; workspace: WorkspaceLike | undefined }> {
+    return this.workspaceFor(remoteCwd, title)
   }
 
   /** Start a conversation in a host folder and mirror it before returning. */
@@ -335,7 +350,7 @@ export class Mirror {
   }
 
   /** The placeholder folder for a remote directory, and its workspace (created once; the registry returns an existing one). */
-  private async workspaceFor(remoteCwd: string): Promise<{ placeholder: string; workspace: WorkspaceLike | undefined }> {
+  private async workspaceFor(remoteCwd: string, title?: string): Promise<{ placeholder: string; workspace: WorkspaceLike | undefined }> {
     const placeholder = placeholderFor(this.root, this.alias, remoteCwd)
     if (!this.workspaces.has(placeholder)) {
       mkdirSync(placeholder, { recursive: true, mode: 0o700 })
@@ -345,7 +360,7 @@ export class Mirror {
       }
       let workspace: WorkspaceLike | undefined
       try {
-        workspace = await this.host.workspaceRegistry?.create(placeholder, `${this.alias} · ${basename(remoteCwd) || remoteCwd}`)
+        workspace = await this.host.workspaceRegistry?.create(placeholder, `${this.alias} · ${title ?? (basename(remoteCwd) || remoteCwd)}`)
       } catch (error) {
         this.host.log(`${this.alias}: workspace for ${remoteCwd}: ${error instanceof Error ? error.message : String(error)}`)
       }

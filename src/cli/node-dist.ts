@@ -2,7 +2,7 @@
  * Node.js for the host: the newest 24.x release from nodejs.org, downloaded
  * once into a local cache and checked against the release's SHASUMS256.txt.
  *
- * @module @natgurlain/dsh-remote/cli/node-dist
+ * @module dsh-remote-companion/cli/node-dist
  */
 
 import { createHash } from 'node:crypto'

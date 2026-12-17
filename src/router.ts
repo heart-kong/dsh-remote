@@ -15,16 +15,18 @@
  * The app's services are patched on their prototypes (one instance each),
  * and every patch is undone when the plugin unloads.
  *
- * @module @natgurlain/dsh-remote/router
+ * @module dsh-remote-companion/router
  */
 
 import { randomUUID } from 'node:crypto'
 import { existsSync } from 'node:fs'
-import { join, sep } from 'node:path'
+import { homedir } from 'node:os'
+import { join, resolve, sep } from 'node:path'
 import type { Mirror } from './mirror.ts'
 import type { HostConnection } from './connection.ts'
 import { FILES_METHODS, FORWARDED, fromWire, SERVICE_CALLS, SERVICE_STREAMS, toWire, type ServiceCall, type FilesMethod, type RemoteListing } from './protocol.ts'
 import { PathMap, RemoteSubprocess, type TerminalHub } from './panels.ts'
+import { isCodeWorkspacePath, listCodeWorkspaceFiles, openCodeWorkspace, readCodeWorkspaceInfo, type CodeWorkspaceInfo } from './code-workspace.ts'
 
 export interface RoutedHost {
   alias: string
@@ -86,12 +88,15 @@ export function virtualListing(root: string, alias: string, listing: RemoteListi
 export class Router {
   private readonly undo: Array<() => void> = []
   private readonly homes = new Map<string, string>()
+  private readonly localCodeWorkspaces = new Map<string, CodeWorkspaceInfo>()
+  private readonly remoteCodeWorkspaces = new Map<string, CodeWorkspaceInfo>()
 
   constructor(
     private readonly root: string,
     private readonly hosts: RoutedHost[],
     private readonly log: (message: string) => void,
     private readonly readReceipt: ReceiptReader = async () => undefined,
+    private readonly dshHome: string = process.env.DSH_HOME ?? join(homedir(), '.dsh'),
   ) {}
 
   /**
@@ -137,6 +142,43 @@ export class Router {
     if (typeof path !== 'string') return undefined
     const found = fromVirtual(this.root, this.hosts.map((h) => h.alias), path)
     return found === undefined ? undefined : { host: this.host(found.alias), hostPath: found.hostPath }
+  }
+
+  /** A local `.code-workspace` file or aggregate directory, aggregated on demand. */
+  private localCodeWorkspace(path: string): CodeWorkspaceInfo | undefined {
+    const resolved = resolve(path)
+    if (isCodeWorkspacePath(path)) {
+      try {
+        const info = openCodeWorkspace(path, this.dshHome)
+        this.localCodeWorkspaces.set(resolve(path), info)
+        this.localCodeWorkspaces.set(info.path, info)
+        return info
+      } catch (error) {
+        this.log(`code workspace ${path}: ${error instanceof Error ? error.message : String(error)}`)
+        return undefined
+      }
+    }
+    const cached = this.localCodeWorkspaces.get(resolved)
+    if (cached !== undefined) return cached
+    const info = readCodeWorkspaceInfo(resolved)
+    if (info !== undefined) this.localCodeWorkspaces.set(resolved, info)
+    return info
+  }
+
+  /** Remember a host `.code-workspace` aggregate under both its file and aggregate virtual paths. */
+  private rememberRemoteCodeWorkspace(alias: string, requested: string, info: CodeWorkspaceInfo): void {
+    this.remoteCodeWorkspaces.set(requested, info)
+    this.remoteCodeWorkspaces.set(toVirtual(this.root, alias, info.path), info)
+    if (info.file !== '') this.remoteCodeWorkspaces.set(toVirtual(this.root, alias, info.file), info)
+  }
+
+  /** Add `.code-workspace` files of a local folder to the folder browser's listing. */
+  private addLocalCodeWorkspaces(listing: Listing): Listing {
+    const present = new Set(listing.entries.map((entry) => entry.path))
+    const extra = listCodeWorkspaceFiles(listing.path)
+      .filter((file) => !present.has(file.path))
+      .map((file) => ({ name: file.name, path: file.path, hidden: false }))
+    return extra.length === 0 ? listing : { ...listing, entries: [...listing.entries, ...extra] }
   }
 
   /** Replace one method on an object (a prototype or a capability), undone on dispose. */
@@ -204,15 +246,40 @@ export class Router {
     const self = this
     this.patch(proto, 'create', (original) => async function (this: unknown, path: string, title?: string) {
       const target = self.virtual(path)
-      if (target === undefined) return Reflect.apply(original, this, [path, title] as never)
-      const { workspace } = await target.host.mirror.open(target.hostPath)
-      if (workspace === undefined) throw new Error(`could not open ${target.hostPath} on ${target.host.alias}`)
+      if (target === undefined) {
+        const info = self.localCodeWorkspace(path)
+        return info === undefined
+          ? Reflect.apply(original, this, [path, title] as never)
+          : Reflect.apply(original, this, [info.path, title ?? info.title] as never)
+      }
+      let info = self.remoteCodeWorkspaces.get(path as string)
+      if (info === undefined && isCodeWorkspacePath(target.hostPath)) {
+        info = await target.host.connection.request('fs.codeWorkspace', { path: target.hostPath })
+        self.rememberRemoteCodeWorkspace(target.host.alias, path as string, info)
+      }
+      const hostPath = info?.path ?? target.hostPath
+      const { workspace } = await target.host.mirror.open(hostPath, info?.title)
+      if (workspace === undefined) throw new Error(`could not open ${hostPath} on ${target.host.alias}`)
       return workspace
     })
     this.patch(proto, 'resolveByPath', (original) => async function (this: unknown, path: string) {
       const target = self.virtual(path)
-      if (target === undefined) return Reflect.apply(original, this, [path] as never)
-      const placeholder = target.host.mirror.placeholder(target.hostPath)
+      if (target === undefined) {
+        const info = self.localCodeWorkspace(path)
+        if (info === undefined) return Reflect.apply(original, this, [path] as never)
+        if (!existsSync(info.path)) return undefined
+        return Reflect.apply(original, this, [info.path] as never)
+      }
+      let info = self.remoteCodeWorkspaces.get(path)
+      if (info === undefined && isCodeWorkspacePath(target.hostPath)) {
+        try {
+          info = await target.host.connection.request('fs.codeWorkspace', { path: target.hostPath })
+          self.rememberRemoteCodeWorkspace(target.host.alias, path, info)
+        } catch {
+          return undefined
+        }
+      }
+      const placeholder = target.host.mirror.placeholder(info?.path ?? target.hostPath)
       // Not opened before: no workspace yet (create makes it).
       if (!existsSync(placeholder)) return undefined
       return Reflect.apply(original, this, [placeholder] as never)
@@ -227,12 +294,25 @@ export class Router {
     this.patch(capability, 'list', (original) => async function (this: unknown, path?: string, signal?: AbortSignal) {
       const target = self.virtual(path)
       if (target === undefined) {
-        const listing = await Reflect.apply(original, this, [path, signal] as never) as Listing
+        if (typeof path === 'string' && isCodeWorkspacePath(path)) {
+          const info = self.localCodeWorkspace(path)
+          if (info !== undefined) {
+            const aggregate = await Reflect.apply(original, this, [info.path, signal] as never) as Listing
+            return self.addLocalCodeWorkspaces(aggregate)
+          }
+        }
+        let listing = await Reflect.apply(original, this, [path, signal] as never) as Listing
+        listing = self.addLocalCodeWorkspaces(listing)
         if (listing.path !== listing.home) return listing
         const extra = self.hosts.map((h): Entry => ({ name: `SSH: ${h.alias}`, path: toVirtual(self.root, h.alias, self.homes.get(h.alias) ?? '/'), hidden: false }))
         return { ...listing, entries: [...extra, ...listing.entries] }
       }
-      const listing = await target.host.connection.request('fs.list', { path: target.hostPath, hidden: true })
+      let info = self.remoteCodeWorkspaces.get(path as string)
+      if (info === undefined && isCodeWorkspacePath(target.hostPath)) {
+        info = await target.host.connection.request('fs.codeWorkspace', { path: target.hostPath })
+        self.rememberRemoteCodeWorkspace(target.host.alias, path as string, info)
+      }
+      const listing = await target.host.connection.request('fs.list', { path: info?.path ?? target.hostPath, hidden: true })
       self.homes.set(target.host.alias, listing.home)
       return virtualListing(self.root, target.host.alias, listing, localHome)
     })
@@ -272,7 +352,7 @@ export class Router {
     const list = Reflect.get(proto, 'list') as Method
     this.learnRemoteError = async () => {
       try {
-        await Reflect.apply(list, service, [{ sessionId: 'dsh-remote-probe', workspaceRoot: this.root }, '/', AbortSignal.timeout(5_000)] as never)
+        await Reflect.apply(list, service, [{ sessionId: 'dsh-remote-companion-probe', workspaceRoot: this.root }, '/', AbortSignal.timeout(5_000)] as never)
       } catch (error) {
         if (error instanceof Error && typeof (error as { code?: unknown }).code === 'string') this.remoteError = error.constructor as RemoteErrorClass
       }
@@ -574,7 +654,7 @@ export class Router {
   /**
    * One host stream as the async iterable the service returns. A stream of
    * whole states is opened again after a reconnect (or once the host has a
-   * dsh-remote that knows it); another ends with an error, for its reader to
+   * dsh-remote-companion that knows it); another ends with an error, for its reader to
    * resume where it was.
    */
   private async *stream(host: RoutedHost, call: string, spec: ServiceCall, sessionId: string, args: unknown[], signal?: AbortSignal): AsyncGenerator<unknown> {

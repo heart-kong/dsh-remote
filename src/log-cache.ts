@@ -6,7 +6,7 @@
  * connected and carry the host's session header, so other plugins can read
  * them too (dsh-token-usage counts host conversations from these files).
  *
- * @module @natgurlain/dsh-remote/log-cache
+ * @module dsh-remote-companion/log-cache
  */
 
 import { existsSync, mkdirSync, readdirSync } from 'node:fs'

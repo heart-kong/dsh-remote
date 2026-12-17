@@ -11,7 +11,7 @@
  * never for sleep, a lost connection or a plugin reload. It then waits a few
  * seconds, so an app that restarts at once (an update) takes over instead.
  *
- * @module @natgurlain/dsh-remote/quit
+ * @module dsh-remote-companion/quit
  */
 
 import { execFileSync, spawn, type ChildProcess } from 'node:child_process'
@@ -19,13 +19,13 @@ import { mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 
 /** The systemd user unit that keeps DSH running on the host. */
-export const SERVICE = 'dsh-remote.service'
+export const SERVICE = 'dsh-remote-companion.service'
 
 /** Starts the host's DSH if it is not running (nothing to do otherwise). */
 export const START_COMMAND = `systemctl --user start ${SERVICE}`
 
 /** In the watcher's arguments, so a process id from the file is never taken for another program's. */
-const NAME = 'dsh-remote-quit'
+const NAME = 'dsh-remote-companion-quit'
 
 /** $1 seconds to wait, $2 ssh config, $3 host, $4 log file, $5 pid file. */
 const WATCHER = `cat >/dev/null
@@ -49,7 +49,7 @@ export interface QuitOptions {
 }
 
 /** The watchers of this process, kept across plugin reloads. */
-const KEY = Symbol.for('dsh-remote.quit-watchers')
+const KEY = Symbol.for('dsh-remote-companion.quit-watchers')
 function watchers(): Map<string, ChildProcess> {
   const holder = globalThis as unknown as Record<symbol, Map<string, ChildProcess> | undefined>
   return holder[KEY] ??= new Map()

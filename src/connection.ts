@@ -4,7 +4,7 @@
  * JSON-lines client on it. It reconnects on its own, forever, with backoff
  * (1 s doubling to 30 s), and reports its state.
  *
- * @module @natgurlain/dsh-remote/connection
+ * @module dsh-remote-companion/connection
  */
 
 import { spawn, type ChildProcess } from 'node:child_process'
@@ -46,7 +46,7 @@ export function socketDirFor(stateDir: string): string {
   if (Buffer.byteLength(stateDir) <= MAX_SOCKET_DIR) return stateDir
   const hash = createHash('sha256').update(stateDir).digest('hex').slice(0, 12)
   const uid = typeof process.getuid === 'function' ? String(process.getuid()) : 'u'
-  const dir = join('/tmp', `dsh-remote-${uid}-${hash}`)
+  const dir = join('/tmp', `dsh-remote-companion-${uid}-${hash}`)
   mkdirSync(dir, { recursive: true, mode: 0o700 })
   return dir
 }

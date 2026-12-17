@@ -1,6 +1,6 @@
 /**
  * Calls between the plugins of this machine and those of an SSH host, over
- * the connection dsh-remote already has. A plugin that runs on both sides
+ * the connection dsh-remote-companion already has. A plugin that runs on both sides
  * (dsh-browser-agent: the agent is on the host, the user's browser is here)
  * finds it as the DSH service {@link LINK_SERVICE}, serves a named channel
  * on one side and calls it from the other. It works the same in both
@@ -10,7 +10,7 @@
  * `link`, the host's as the push `link`. The app says `hello` first, so an
  * app or host from before this is never called.
  *
- * @module @natgurlain/dsh-remote/link
+ * @module dsh-remote-companion/link
  */
 
 import { randomUUID } from 'node:crypto'

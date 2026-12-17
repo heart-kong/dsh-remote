@@ -6,7 +6,7 @@ import { hostFolders, readMemoryCopies, storeKey } from '../src/dreaming-sync.ts
 import { cwdsIn, describeHostState, existingFolders, HostHistory, readHistory, runRemoteCommand, sshChatFolders, writeHistoryControl, type HistoryHost } from '../src/history.ts'
 import { placeholderFor } from '../src/mirror.ts'
 
-const temp = (): string => mkdtempSync(join(tmpdir(), 'dsh-remote-history-'))
+const temp = (): string => mkdtempSync(join(tmpdir(), 'dsh-remote-companion-history-'))
 const write = (path: string, text: string): void => { mkdirSync(join(path, '..'), { recursive: true }); writeFileSync(path, text) }
 const proposal = (cwd: string, note: string): string => `${JSON.stringify({ kind: 'note', cwd, text: note })}\n`
 
@@ -37,7 +37,7 @@ describe('history read on the host', () => {
   it('writes the control file dsh-dreaming watches', async () => {
     const root = temp()
     await writeHistoryControl(root, 'start', new Date('2026-12-09T00:00:00Z'))
-    expect(JSON.parse(readFileSync(join(root, 'history', 'control.json'), 'utf8'))).toEqual({ run: true, all: true, requestedAt: '2026-12-09T00:00:00.000Z', by: 'dsh-remote' })
+    expect(JSON.parse(readFileSync(join(root, 'history', 'control.json'), 'utf8'))).toEqual({ run: true, all: true, requestedAt: '2026-12-09T00:00:00.000Z', by: 'dsh-remote-companion' })
     await writeHistoryControl(root, 'stop')
     expect(JSON.parse(readFileSync(join(root, 'history', 'control.json'), 'utf8'))).toMatchObject({ run: false })
   })

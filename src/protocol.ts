@@ -8,13 +8,15 @@
  * Requests:  { id, method, params }      → { id, result } | { id, error }
  * Pushes:    { event, data }             (after `subscribe`)
  *
- * @module @natgurlain/dsh-remote/protocol
+ * @module dsh-remote-companion/protocol
  */
 
+import type { AccountCredentials } from './cli/models.ts'
 import type { MemoryPiece, MemoryStoreCopy } from './dreaming-sync.ts'
 import type { HistoryControl, HistoryRead } from './history.ts'
 import type { LinkMessage } from './link.ts'
 import type { PluginPlan, PluginsApplied } from './plugin-sync.ts'
+import type { CodeWorkspaceInfo } from './code-workspace.ts'
 
 export const PROTOCOL_VERSION = 3
 
@@ -52,10 +54,12 @@ export interface Methods {
   'session.read': { params: { sessionId: string; afterSeq?: number; knownTime?: number }; result: SessionLog }
   /** Start pushes: session list changes, every session's events, assistant stream frames, agent status. */
   subscribe: { params: Record<string, never>; result: { subscribed: true } }
-  /** One folder level on the host, for choosing where to work (folders only). */
+  /** One folder level on the host, for choosing where to work (folders and `.code-workspace` files). */
   'fs.list': { params: { path?: string; hidden?: boolean }; result: RemoteListing }
   /** Create one folder under an existing one on the host. */
   'fs.mkdir': { params: { path: string; name: string }; result: { path: string } }
+  /** Aggregate a `.code-workspace` file's folders into one directory on the host. */
+  'fs.codeWorkspace': { params: { path: string }; result: CodeWorkspaceInfo }
   /**
    * The host's own session commands (its `sessionController`), called as the
    * app would call them locally: create a conversation in a host folder,
@@ -87,6 +91,8 @@ export interface Methods {
   'session.upload': { params: { sessionId: string; name: string; data: string }; result: { receiptId: string } }
   /** The app's answer to a pushed `interaction.request`. */
   'interaction.answer': { params: InteractionAnswer; result: { accepted: boolean } }
+  /** The app's question card was kept open (DSH 0.3 `holdTimeout`): disable the host's blocking deadline too. */
+  'interaction.hold': { params: { id: string }; result: { held: boolean } }
   /**
    * One call of the host's `workspaceFiles` for a host conversation (file
    * tree, preview, search): `read`, `readBytes`, `stat`, `list` or `search`, with the
@@ -109,8 +115,8 @@ export interface Methods {
   'term.resize': { params: { terminalId: string; cols: number; rows: number }; result: null }
   'term.activity': { params: { terminalId: string }; result: { state: string; revision: number } }
   'term.terminate': { params: { terminalId: string }; result: null }
-  /** Make the host's models those of this machine (model rows of a profile patch) and report the key names it lacks. */
-  'models.sync': { params: { patch: string; keys: string[] }; result: { changed: boolean; missingKeys: string[] } }
+  /** Make the host's models those of this machine (model rows of a profile patch), carry a DeepSeek account sign-in if the default model uses one, and report the key names it lacks. */
+  'models.sync': { params: { patch: string; keys: string[]; account?: AccountCredentials }; result: { changed: boolean; missingKeys: string[] } }
   /** Make the host's plugins those of this machine; `need` lists tarballs to upload first. */
   'plugins.sync': { params: PluginPlan; result: PluginsApplied }
   /** A plugin packed here, kept on the host for `plugins.sync`. */
@@ -199,7 +205,7 @@ export interface RemoteListing {
   parent?: string
   home: string
   entries: Array<{ name: string; path: string }>
-  /** The level had more folders than are listed. */
+  /** The level had more entries than are listed. */
   truncated?: boolean
 }
 
@@ -244,7 +250,8 @@ export type InteractionRequest = {
   sessionId: string
 } & (
   | { kind: 'approval'; toolName: string; callId?: string; reason?: string; displayReason?: Record<string, string> }
-  | { kind: 'questions'; questions: QuestionItem[] }
+  /** `timeout` is DSH 0.3's blocking deadline on the question, in milliseconds left when it was sent. */
+  | { kind: 'questions'; questions: QuestionItem[]; timeout?: { remainingMs: number } }
 )
 
 export type InteractionAnswer =

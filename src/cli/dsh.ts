@@ -2,7 +2,7 @@
  * The DSH you run on this machine (the desktop app's, else `dsh` on PATH):
  * its version is the one installed on the host.
  *
- * @module @natgurlain/dsh-remote/cli/dsh
+ * @module dsh-remote-companion/cli/dsh
  */
 
 import { existsSync } from 'node:fs'

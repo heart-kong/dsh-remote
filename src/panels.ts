@@ -12,7 +12,7 @@
  *   so `http://localhost:<port>` in the app's browser reaches the host, as in
  *   Claude Code's SSH sessions.
  *
- * @module @natgurlain/dsh-remote/panels
+ * @module dsh-remote-companion/panels
  */
 
 import { createServer } from 'node:net'

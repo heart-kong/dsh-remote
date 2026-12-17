@@ -1,5 +1,25 @@
 # Changelog
 
+## 0.6.1
+
+- **Starts reliably when DSH loads sibling plugins concurrently.** The `sessionController` and `workspaceRegistry` routes were installed directly during `apply`, before those services might be provided, which could abort the whole route setup and leave the host routes, folder picker and session routing inactive. The plugin now waits for both services through its existing retry helper (and for a late-mirroring service, resolves the session, workspace and agent services when used instead of capturing `undefined`). This showed up most clearly as the companion connecting to a host and mirroring its workspace while SSH entries were missing from the folder picker and new sessions ran locally.
+
+## 0.6.0
+
+- **Renamed to `dsh-remote-companion`.** The package name, CLI command, plugin rows, host service and host data folder (`~/.dsh-remote-companion`) all use the new name, so this plugin can be installed beside another plugin called `dsh-remote`. Update install and setup commands to `dsh-remote-companion`; this release does not migrate an old `dsh-remote` install or its `~/.dsh-remote` folder.
+
+## 0.5.7
+
+- **Setting up a host no longer needs Node.js, npm or pnpm on this machine.** The package's `dsh-remote-companion` launcher now uses the Node.js bundled in the DeepSeek Harness desktop app (falling back to `node` on PATH when the app is not there), and `setup` packs its tarball with the same in-process packer that sends this machine's plugins to a host instead of calling `npm pack`. Install the plugin with DSH's own CLI (`dsh plugin --profile desktop add <tarball>`), then run `~/.dsh/profiles/desktop/node_modules/.bin/dsh-remote-companion setup <alias>`; the Mac side needs only the desktop app.
+
+## 0.5.6
+
+- **DSH 0.3's timed questions count down in the app, and holding the app's card holds the host's deadline too.** A host question with a blocking `timeout` now reaches the app's question card with the time left. The card counts down as it does locally, and when you keep it open (pointer over it, focus, or back to the conversation) its `holdTimeout` is forwarded to the host so the question does not time out there. When the app's countdown runs out first, the host's own deadline ends the request quietly instead of showing the host's fallback card. Untimed questions and older companions keep their old behavior.
+
+## 0.5.5
+
+- **Works with DSH 0.3.0-rc.3.** The peer requirements for `@deepseek-ai/dsh-session` and `@deepseek-ai/dsh-session-data` were still capped below 0.3, while the DSH requirement already accepted `>=0.2.3-alpha.4 <0.4.0-0`. Both peers now use that same range, and the development packages build and test against 0.3.0-rc.3 (with Cordis 4.2.1, the version it bundles). DSH 0.2.3-alpha.4 still fits the range: its array session data takes the log alone and ignores the service argument, so mirrors remain detached there.
+
 ## 0.5.4
 
 - **Memory is sent to a host in small pieces, and only what it lacks.** dsh-dreaming's whole memory (12 MB here) went to the host in one message on every connect, every change and every 10 minutes. All traffic to a host shares one SSH connection, so on a slow link that message held up the chats and SSH's own keepalive, the connection dropped, and the next one began with the same message. Now the host first says what it has; missing files follow in pieces of about 128 KB, pieces that arrived are kept across a lost connection, and a store is replaced only once it is complete. When nothing changed, two short messages are sent. A host still on an older version gets the whole copy once, until its update is loaded.

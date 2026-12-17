@@ -36,7 +36,7 @@ describe('quitting DSH on the host with the app', () => {
     await vi.waitFor(() => { expect(readFileSync(join(dir, 'plugin.log'), 'utf8')).toContain('stopped DSH on box') }, 5_000)
     await wait(300)
     expect(calls()).toHaveLength(1)
-    expect(calls()[0]).toContain('box systemctl --user stop dsh-remote.service')
+    expect(calls()[0]).toContain('box systemctl --user stop dsh-remote-companion.service')
     expect(existsSync(join(dir, 'quit.pid'))).toBe(false)
   }, 15_000)
 

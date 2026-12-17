@@ -1,4 +1,4 @@
-# dsh-remote design
+# dsh-remote-companion design
 
 Goal: work on another machine from the DeepSeek Harness desktop app the way Claude Code's SSH
 sessions work. Remote workspaces and sessions appear in the app's normal sidebar and open in the
@@ -7,18 +7,18 @@ only: nothing in DSH is changed.
 
 ## Claude Code → DSH map
 
-What Claude Code's SSH sessions do, and how dsh-remote gives the same in DSH (plugins only).
+What Claude Code's SSH sessions do, and how dsh-remote-companion gives the same in DSH (plugins only).
 
-| Claude Code (SSH environment) | dsh-remote | State |
+| Claude Code (SSH environment) | dsh-remote-companion | State |
 |---|---|---|
-| Add an SSH host (host, user, key from `~/.ssh/config`) | `dsh-remote setup <alias>` installs DSH and the companion on the host, adds the host to the app | done (CLI); in-app "add host" is M5 |
+| Add an SSH host (host, user, key from `~/.ssh/config`) | `dsh-remote-companion setup <alias>` installs DSH and the companion on the host, adds the host to the app | done (CLI); in-app "add host" is M5 |
 | Claude Code installed and run on the host | DSH runs on the host (`dsh web`) as a systemd user service with linger (nohup where there is none); the companion plugin serves the app over a 0600 Unix socket | done |
 | Pick a folder on the host | In-app folder browser lists **SSH: <host>** above this machine's folders; browse, create folders, open | done |
 | Session runs in that host folder | New session in a host workspace is created on the host; its agent, tools, shell and files are the host's | done |
 | Sessions listed in the app, grouped by folder | Host conversations mirrored live into the sidebar under "<host> · <folder>" workspaces | done |
 | Full transcript, live streaming, running state | Full host log restored; events, assistant stream and status pushed; stop button and spinner via a stand-in Agent | done |
 | Prompt, queue, steer, stop, model choice, rename | The app's session commands are routed to the host's session controller | done |
-| Permission prompts and questions answered in the app | Host approvals and ask-user questions claimed by the companion (prepended `approval/request` / `user-questions/request` listeners) and shown with DSH's own cards through `userQuestions.ask` on the stand-in Agent; replayed after a reconnect, withdrawn when the host turn ends | done |
+| Permission prompts and questions answered in the app | Host approvals and ask-user questions claimed by the companion (prepended `approval/request` / `user-questions/request` listeners) and shown with DSH's own cards through `userQuestions.ask` on the stand-in Agent; a DSH 0.3 blocking deadline is counted down on the app's card and its hold travels back to the host; replayed after a reconnect, withdrawn when the host turn ends | done |
 | Diff / file view, terminal, previews of host ports | File tree and search, terminal, port forwards on demand | M4 |
 | Attachments (images, files) in prompts | Images inline; staged files read from the app's attachment store and re-staged on the host; history images read from the host | done |
 | Reconnect after sleep or network loss | One SSH master per host, reconnects forever (1 s → 30 s), catches up from the host log | done |
@@ -30,8 +30,8 @@ What Claude Code's SSH sessions do, and how dsh-remote gives the same in DSH (pl
 ```
 DSH desktop app (this machine)                          SSH host
 ┌───────────────────────────────────────────┐          ┌────────────────────────────────────┐
-│ @natgurlain/dsh-remote (desktop profile)  │          │ dsh web (service, survives logout) │
-│  connection: one OpenSSH master per host  │══ssh═════│  @natgurlain/dsh-remote/host       │
+│ dsh-remote-companion (desktop profile)  │          │ dsh web (service, survives logout) │
+│  connection: one OpenSSH master per host  │══ssh═════│  dsh-remote-companion/host       │
 │    forwards: dsh web, key proxy (-R sock) │          │   push feed: session list + events │
 │  remote client: RPC + /api/remote.mux     │          │   key-proxy client → models        │
 │  mirror: stand-in Session + Agent per     │          │  sessions, tools, rg, PTY, sandbox │
@@ -42,14 +42,16 @@ DSH desktop app (this machine)                          SSH host
 └───────────────────────────────────────────┘
 ```
 
-## Mechanisms (DSH 0.2.3-alpha.4, verified in source unless marked)
+## Mechanisms (DSH 0.2.3-alpha.4 through 0.3.0-rc.3, verified in source unless marked)
 
 - **Wire.** Unary RPC is `POST /api/<ns>/<method>` with `{type:'client-request',rpcId,method,payload}`;
   streams (session follow, projections, terminal, file changes, `$events`) share one WebSocket mux at
   `/api/remote.mux`. A second program joins as an API client through `GET /connect?token=…&interactions=answer`
   (cookie), and only such clients receive approval and question waterfalls.
-- **Mirror.** `ctx.sessions.prepare(id, { eventState: 'detached', seed, meta: { cwd } })` + `enter` +
-  `announce` restores the remote log with its own seq numbers; live events go in with `Session.append`.
+- **Mirror.** `ctx.sessions.prepare(data, { mode: 'restore' })` + `enter` + `announce` restores the
+  remote log with its own seq numbers; live events go in with `Session.append`. On DSH 0.3.0 the data
+  is array data constructed with the app's `sessionData` service; on 0.2.3 it is the log alone (the
+  constructor ignores the service), so a mirror stays detached there.
   DSH's Session constructor ends every restored log with a local `session/end-seed` resume marker;
   in a mirror that marker would take the seq of the host's next event (which the mirror then skips,
   and every seq the host's events carry points one event off), so the mirror declines exactly that
@@ -83,9 +85,9 @@ DSH desktop app (this machine)                          SSH host
   change, so no restart; it does not notice new code in a package it already has, so the plugin
   part starts with a `# Synced plugin packages:` line naming each synced package's version or hash,
   and an update changes the patch too. The companion is synced the same way: the plan always
-  carries this machine's installed dsh-remote as a tarball package (not its bundle entry or its
+  carries this machine's installed dsh-remote-companion as a tarball package (not its bundle entry or its
   settings row, which name this machine's hosts), so updating it here updates every host on the next
-  sync, hot, with no `dsh-remote upgrade`. dsh-dreaming: the host's automatic dreams are off; `dreaming.sync` copies
+  sync, hot, with no `dsh-remote-companion upgrade`. dsh-dreaming: the host's automatic dreams are off; `dreaming.sync` copies
   the global store and each store of a placeholder folder, re-keyed to `ws-sha1(host folder)`, whole
   store at a time, before the plugin install; dsh-dreaming 0.3.4+ follows `HEAD` on disk.
 - **Calls between plugins (`src/link.ts`).** A plugin that runs on both sides reads the DSH service
@@ -100,7 +102,9 @@ DSH desktop app (this machine)                          SSH host
   8 s and runs `systemctl --user stop` on the host. An app that starts in that time ends the waiting
   process first. Plugin reloads keep it, and sleep or a lost connection never closes the pipe.
 - **Approvals and questions.** Received as an answering client, re-emitted as waterfalls scoped to the
-  stand-in Agent, answered locally, returned to the remote.
+  stand-in Agent, answered locally, returned to the remote. DSH 0.3's blocking `timeout` on a question
+  is handed to the app's card as `timeoutMs`; `watchTimeout` supplies the time left and any host-side
+  hold, and the card's hold travels back through `interaction.hold` to `holdTimeout`.
 - **Panels.** Terminal: per session through the stand-in Agent's ctx (subprocess provider backed by the
   remote). File tree: its unary calls intercepted in the `connection/request` waterfall for mirrored
   sessions; live refresh from the remote's change feed.
@@ -109,7 +113,7 @@ DSH desktop app (this machine)                          SSH host
 
 ## Better than the prior art (dsh-waypoint)
 
-| | dsh-waypoint | dsh-remote |
+| | dsh-waypoint | dsh-remote-companion |
 |---|---|---|
 | SSH | a new connection per probe, tunnel and forward | one multiplexed master per host |
 | Updates | polling 1.5 s for idle sessions, list every ~6 s | pushed for every session and the list |

@@ -1,11 +1,11 @@
 /**
- * `@natgurlain/dsh-remote/host`: the companion plugin inside DSH on the SSH
+ * `dsh-remote-companion/host`: the companion plugin inside DSH on the SSH
  * host. It serves {@link ./protocol.ts} on a Unix socket (mode 0600, in a
  * 0700 directory) and talks to DSH in-process: the session list and full
  * logs come from `ctx.sessionQuery`, and every committed event, assistant
  * stream frame and status change is pushed as it happens (no polling).
  *
- * @module @natgurlain/dsh-remote/host
+ * @module dsh-remote-companion/host
  */
 
 import { chmodSync, existsSync, mkdirSync, rmSync } from 'node:fs'
@@ -15,18 +15,20 @@ import { hostname, homedir } from 'node:os'
 import { dirname, isAbsolute, join, resolve } from 'node:path'
 import { CodedError, HostPanels, listeningPorts } from './host-panels.ts'
 import { HostServices } from './host-services.ts'
-import { applyModels } from './model-sync.ts'
+import { accountCredentials, type AccountCredentials } from './cli/models.ts'
+import { applyModels, type AccountCredentialStore } from './model-sync.ts'
 import { applyPlugins, storeTarball, type PluginPlan } from './plugin-sync.ts'
 import { applyMemory, keepMemory, memoryHashes, receiveMemory, type MemoryPiece, type MemoryStoreCopy } from './dreaming-sync.ts'
 import { existingFolders, readHistory, writeHistoryControl } from './history.ts'
 import { HostLink, LINK_SERVICE, PluginLink, type LinkMessage } from './link.ts'
-import { InteractionAborted, InteractionRelay } from './interactions.ts'
+import { InteractionAborted, InteractionRelay, questionTimeout, type InteractionTimeout, type QuestionTimeoutSource } from './interactions.ts'
 import { encode, FORWARDED, LineDecoder, PROTOCOL_VERSION, type Frame, type ListeningPort, type RemoteListing, type RemoteSessionSummary } from './protocol.ts'
+import { isCodeWorkspacePath, openCodeWorkspace } from './code-workspace.ts'
 
 /** Folders listed per level at most. */
 const MAX_ENTRIES = 2_000
 
-/** One folder level (folders only, sorted, hidden ones on request). */
+/** One folder level (folders and `.code-workspace` files, sorted, hidden ones on request). */
 /**
  * A log for `session.read`: only the events after `afterSeq` when the reader's
  * last event (seq and time) is still this log's, else the whole log.
@@ -56,6 +58,10 @@ export async function listFolders(path: string | undefined, hidden: boolean, hom
     let folder = entry.isDirectory()
     if (!folder && entry.isSymbolicLink()) folder = await stat(join(dir, entry.name)).then((s) => s.isDirectory(), () => false)
     if (folder) names.push(entry.name)
+    else if (isCodeWorkspacePath(entry.name)) {
+      const file = entry.isFile() || await stat(join(dir, entry.name)).then((s) => s.isFile(), () => false)
+      if (file) names.push(entry.name)
+    }
   }
   names.sort((a, b) => a.localeCompare(b))
   const parent = dirname(dir)
@@ -77,7 +83,7 @@ export async function makeFolder(parent: string, name: string): Promise<string> 
   return path
 }
 
-export const name = 'dsh-remote-host'
+export const name = 'dsh-remote-companion-host'
 export const inject = ['sessionQuery', 'sessions', 'agents']
 
 export interface Config {
@@ -90,7 +96,7 @@ export interface Config {
 interface HeaderLike { id: string; cwd?: unknown; parentSession?: unknown; origin?: unknown }
 interface SessionLike { id: string; header: HeaderLike }
 interface ApprovalRequestLike { agent?: { id?: unknown }; toolName: string; callId?: string; reason?: string; displayReason?: Record<string, string>; signal?: AbortSignal }
-interface QuestionsRequestLike { agent?: { id?: unknown }; questions: unknown[]; signal?: AbortSignal }
+interface QuestionsRequestLike { agent?: { id?: unknown }; questions: unknown[]; signal?: AbortSignal; timeout?: { id?: unknown } }
 interface AgentLike { id: unknown; status?: unknown; session?: SessionLike }
 interface RecordLike { header: HeaderLike; live: boolean }
 
@@ -128,7 +134,7 @@ function json<T>(value: T): T {
 
 export function apply(rawCtx: unknown, config: Config): void {
   const ctx = rawCtx as Ctx
-  const logger = ctx.logger('dsh-remote-host')
+  const logger = ctx.logger('dsh-remote-companion-host')
   const clients = new Set<Socket>()
   const subscribed = new WeakSet<Socket>()
 
@@ -195,7 +201,7 @@ export function apply(rawCtx: unknown, config: Config): void {
     if (!socket.destroyed) socket.write(encode({ event: 'link', data: message }))
   })
   ctx.provide(LINK_SERVICE, link.link)
-  ctx.effect(() => () => { link.dispose() }, 'dsh-remote host link')
+  ctx.effect(() => () => { link.dispose() }, 'dsh-remote-companion host link')
 
   // Ports the user's processes listen on, for the app's same-port forwards (polled: Linux has no listen events).
   let ports: ListeningPort[] = []
@@ -217,7 +223,7 @@ export function apply(rawCtx: unknown, config: Config): void {
     }
     void scan()
     return () => { stopped = true; if (timer !== undefined) clearTimeout(timer); panels.dispose(); services.dispose() }
-  }, 'dsh-remote host panels')
+  }, 'dsh-remote-companion host panels')
 
   const handle = async (method: string, params: Record<string, unknown>, socket: Socket): Promise<unknown> => {
     // First and without waiting, so a cancel never overtakes its call.
@@ -229,26 +235,34 @@ export function apply(rawCtx: unknown, config: Config): void {
     switch (method) {
       case 'models.sync': {
         const home = process.env.DSH_HOME
-        if (home === undefined || home === '') throw new Error('this DSH was not started by dsh-remote (no DSH_HOME)')
+        if (home === undefined || home === '') throw new Error('this DSH was not started by dsh-remote-companion (no DSH_HOME)')
         if (typeof params.patch !== 'string' || !Array.isArray(params.keys)) throw new Error('models.sync needs a patch and key names')
-        return applyModels(home, { socket: config.socket, version: config.dshVersion ?? 'unknown' }, params.patch, params.keys.filter((key): key is string => typeof key === 'string'))
+        const credentials = params.account === undefined ? undefined : accountCredentials(params.account)
+        if (params.account !== undefined && credentials === undefined) throw new Error('models.sync account needs DeepSeek account credential records')
+        let account: { credentials: AccountCredentials; store: AccountCredentialStore } | undefined
+        if (credentials !== undefined) {
+          const store = ctx.get('credentials') as AccountCredentialStore | undefined
+          if (store === undefined) throw new Error('this DSH has no credentials service to store the DeepSeek account sign-in')
+          account = { credentials, store }
+        }
+        return applyModels(home, { socket: config.socket, version: config.dshVersion ?? 'unknown' }, params.patch, params.keys.filter((key): key is string => typeof key === 'string'), account)
       }
       case 'plugins.sync': {
         const home = process.env.DSH_HOME
-        if (home === undefined || home === '') throw new Error('this DSH was not started by dsh-remote (no DSH_HOME)')
+        if (home === undefined || home === '') throw new Error('this DSH was not started by dsh-remote-companion (no DSH_HOME)')
         if (!Array.isArray(params.packages) || !Array.isArray(params.bundles) || typeof params.rows !== 'string') throw new Error('plugins.sync needs packages, bundles and rows')
         return applyPlugins({ home }, { socket: config.socket, version: config.dshVersion ?? 'unknown' }, params as unknown as PluginPlan)
       }
       case 'plugins.upload': {
         const home = process.env.DSH_HOME
-        if (home === undefined || home === '') throw new Error('this DSH was not started by dsh-remote (no DSH_HOME)')
+        if (home === undefined || home === '') throw new Error('this DSH was not started by dsh-remote-companion (no DSH_HOME)')
         if (typeof params.name !== 'string' || typeof params.hash !== 'string' || typeof params.sha256 !== 'string' || typeof params.data !== 'string') throw new Error('plugins.upload needs name, hash, sha256 and data')
         await storeTarball(home, params.name, params.hash, params.sha256, params.data)
         return null
       }
       case 'dreaming.sync': {
         const home = process.env.DSH_HOME
-        if (home === undefined || home === '') throw new Error('this DSH was not started by dsh-remote (no DSH_HOME)')
+        if (home === undefined || home === '') throw new Error('this DSH was not started by dsh-remote-companion (no DSH_HOME)')
         if (!Array.isArray(params.stores)) throw new Error('dreaming.sync needs stores')
         return applyMemory(join(home, 'dreaming'), join(home, 'remote-sync', 'memory.json'), params.stores as MemoryStoreCopy[])
       }
@@ -256,7 +270,7 @@ export function apply(rawCtx: unknown, config: Config): void {
       case 'dreaming.put':
       case 'dreaming.keep': {
         const home = process.env.DSH_HOME
-        if (home === undefined || home === '') throw new Error('this DSH was not started by dsh-remote (no DSH_HOME)')
+        if (home === undefined || home === '') throw new Error('this DSH was not started by dsh-remote-companion (no DSH_HOME)')
         const root = join(home, 'dreaming')
         const state = join(home, 'remote-sync', 'memory.json')
         if (method === 'dreaming.have') return { stores: await memoryHashes(root, state) }
@@ -269,13 +283,13 @@ export function apply(rawCtx: unknown, config: Config): void {
       }
       case 'history.control': {
         const home = process.env.DSH_HOME
-        if (home === undefined || home === '') throw new Error('this DSH was not started by dsh-remote (no DSH_HOME)')
+        if (home === undefined || home === '') throw new Error('this DSH was not started by dsh-remote-companion (no DSH_HOME)')
         if (params.action !== 'start' && params.action !== 'stop') throw new Error('history.control needs action start or stop')
         return writeHistoryControl(join(home, 'dreaming'), params.action)
       }
       case 'history.read': {
         const home = process.env.DSH_HOME
-        if (home === undefined || home === '') throw new Error('this DSH was not started by dsh-remote (no DSH_HOME)')
+        if (home === undefined || home === '') throw new Error('this DSH was not started by dsh-remote-companion (no DSH_HOME)')
         const have = typeof params.have === 'object' && params.have !== null ? params.have as Record<string, number> : {}
         return readHistory(join(home, 'dreaming'), have, typeof params.maxBytes === 'number' ? Math.min(params.maxBytes, 16 * 1024 * 1024) : undefined)
       }
@@ -283,7 +297,7 @@ export function apply(rawCtx: unknown, config: Config): void {
         if (!Array.isArray(params.paths)) throw new Error('folders.existing needs paths')
         return { existing: await existingFolders(params.paths.slice(0, 10_000) as string[]) }
       case 'hello':
-        if (params.protocol !== PROTOCOL_VERSION) throw new Error(`protocol ${String(params.protocol)} is not supported here (this host speaks ${String(PROTOCOL_VERSION)}): run dsh-remote upgrade`)
+        if (params.protocol !== PROTOCOL_VERSION) throw new Error(`protocol ${String(params.protocol)} is not supported here (this host speaks ${String(PROTOCOL_VERSION)}): run dsh-remote-companion upgrade`)
         return { protocol: PROTOCOL_VERSION, dsh: config.dshVersion ?? 'unknown', home: homedir(), hostname: hostname() }
       case 'sessions.list': {
         const records = await ctx.sessionQuery.listSessions()
@@ -297,11 +311,17 @@ export function apply(rawCtx: unknown, config: Config): void {
       }
       case 'interaction.answer':
         return { accepted: relay.answer(params as never) }
+      case 'interaction.hold':
+        if (typeof params.id !== 'string') throw new Error('id is required')
+        return { held: await relay.hold(params.id) }
       case 'fs.list':
         return listFolders(typeof params.path === 'string' ? params.path : undefined, params.hidden === true)
       case 'fs.mkdir':
         if (typeof params.path !== 'string' || typeof params.name !== 'string') throw new Error('path and name are required')
         return { path: await makeFolder(params.path, params.name) }
+      case 'fs.codeWorkspace':
+        if (typeof params.path !== 'string' || !isAbsolute(params.path)) throw new Error('path must be an absolute path on the host')
+        return openCodeWorkspace(params.path, process.env.DSH_HOME ?? join(homedir(), '.dsh'))
       case 'session.create': {
         if (typeof params.cwd !== 'string' || !isAbsolute(params.cwd)) throw new Error('cwd must be an absolute path on the host')
         const request = { cwd: params.cwd, ...(typeof params.agentPreset === 'string' ? { agentPreset: params.agentPreset } : {}) }
@@ -397,7 +417,7 @@ export function apply(rawCtx: unknown, config: Config): void {
     const server: Server = createServer(serve)
     server.listen(config.socket, () => {
       chmodSync(config.socket, 0o600)
-      logger.info(`serving dsh-remote on ${config.socket}`)
+      logger.info(`serving dsh-remote-companion on ${config.socket}`)
     })
     server.on('error', (error) => { logger.warn(`socket ${config.socket}: ${error.message}`) })
     return () => {
@@ -405,7 +425,7 @@ export function apply(rawCtx: unknown, config: Config): void {
       server.close()
       rmSync(config.socket, { force: true })
     }
-  }, 'dsh-remote host socket')
+  }, 'dsh-remote-companion host socket')
 
   const conversationOf = (_session: SessionLike): boolean => true
 
@@ -435,7 +455,21 @@ export function apply(rawCtx: unknown, config: Config): void {
       }) as never, { prepend: true }),
       ctx.on('user-questions/request', (async (request: QuestionsRequestLike, next: () => Promise<unknown>) => {
         const sessionId = conversationFor(request.agent?.id)
-        const waiting = sessionId === undefined ? undefined : relay.ask({ kind: 'questions', sessionId, questions: json(request.questions) as never }, request.signal)
+        if (sessionId === undefined || !relay.connectedApp) return next()
+        // DSH 0.3 can give a question a blocking deadline (`timeout`). Its card
+        // in the app counts the same deadline down, so the app needs the time
+        // left; if the app's card holds it, the host's deadline must be held too.
+        const timeoutId = request.timeout?.id
+        let timeout: InteractionTimeout | undefined
+        if (typeof timeoutId === 'string' && request.agent !== undefined) {
+          try {
+            const service = ctx.get('userQuestions') as QuestionTimeoutSource | undefined
+            timeout = await questionTimeout(service, request.agent, timeoutId, request.signal, relay)
+          } catch (error) {
+            logger.warn(`watching a question's timeout: ${error instanceof Error ? error.message : String(error)}`)
+          }
+        }
+        const waiting = relay.ask({ kind: 'questions', sessionId, questions: json(request.questions) as never }, request.signal, timeout)
         if (waiting === undefined) return next()
         const answer = await waiting
         if ('answer' in answer) return answer.answer
@@ -444,7 +478,7 @@ export function apply(rawCtx: unknown, config: Config): void {
       }) as never, { prepend: true }),
     ]
     return () => { for (const dispose of off) dispose() }
-  }, 'dsh-remote host interactions')
+  }, 'dsh-remote-companion host interactions')
 
   ctx.effect(() => {
     const off = [
@@ -470,5 +504,5 @@ export function apply(rawCtx: unknown, config: Config): void {
       }) as never),
     ]
     return () => { for (const dispose of off) dispose() }
-  }, 'dsh-remote host feed')
+  }, 'dsh-remote-companion host feed')
 }

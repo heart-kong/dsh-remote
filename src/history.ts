@@ -20,7 +20,7 @@
  * - Once the host says it is done and everything is here,
  *   `<root>/<alias>/history-done.json` is written and pulling stops.
  *
- * @module @natgurlain/dsh-remote/history
+ * @module dsh-remote-companion/history
  */
 
 import { existsSync } from 'node:fs'
@@ -34,13 +34,13 @@ import type { Methods } from './protocol.ts'
 // On the host
 // ---------------------------------------------------------------------------
 
-export interface HistoryControl { run: boolean; all: boolean; requestedAt: string; by: 'dsh-remote' }
+export interface HistoryControl { run: boolean; all: boolean; requestedAt: string; by: 'dsh-remote-companion' }
 
 /** On the host: ask dsh-dreaming (root `root`) to run or stop the history read. */
 export async function writeHistoryControl(root: string, action: 'start' | 'stop', now = new Date()): Promise<HistoryControl> {
   const dir = join(root, 'history')
   await mkdir(dir, { recursive: true, mode: 0o700 })
-  const control: HistoryControl = { run: action === 'start', all: true, requestedAt: now.toISOString(), by: 'dsh-remote' }
+  const control: HistoryControl = { run: action === 'start', all: true, requestedAt: now.toISOString(), by: 'dsh-remote-companion' }
   await writeFile(join(dir, 'control.json.tmp'), `${JSON.stringify(control, null, 2)}\n`, { mode: 0o600 })
   await rename(join(dir, 'control.json.tmp'), join(dir, 'control.json'))
   return control
@@ -170,7 +170,7 @@ interface Job { running: boolean; startedAt?: string; stoppedAt?: string; sizes:
 
 export interface HistoryOptions {
   alias: string
-  /** dsh-remote's folder here (`~/.dsh/remote`). */
+  /** dsh-remote-companion's folder here (`~/.dsh/remote`). */
   root: string
   host: HistoryHost
   /** Start on the first connect when no history run was ever asked for. */

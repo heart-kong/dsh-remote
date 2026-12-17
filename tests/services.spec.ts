@@ -117,7 +117,7 @@ describe('controls of host conversations that act on DSH services', () => {
     await vi.waitFor(() => { expect(ended).toEqual(['list', 'list']) })
   })
 
-  it('waits for a host whose dsh-remote does not know the job list yet', async () => {
+  it('waits for a host whose dsh-remote-companion does not know the job list yet', async () => {
     const { router, connection } = setup({ jobController: { async *list() { yield { jobs: [] } } } })
     class Jobs { async *list(..._args: unknown[]): AsyncGenerator<unknown> { yield 0 } }
     const service = new Jobs()
