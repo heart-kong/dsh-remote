@@ -2,15 +2,15 @@
   "name": "dsh-remote-companion",
   "description": "Work on SSH hosts from the DeepSeek Harness desktop app, like Claude Code's SSH sessions: the host's conversations appear in the app's sidebar and Conversation UI",
   "version": "0.6.1",
-  "author": "Nat Gurlain",
+  "author": "ruochen",
   "license": "MIT",
-  "homepage": "https://github.com/natgurlain/dsh-remote#readme",
+  "homepage": "https://github.com/heart-kong/dsh-remote#readme",
   "repository": {
     "type": "git",
-    "url": "git+https://github.com/natgurlain/dsh-remote.git"
+    "url": "git+https://github.com/heart-kong/dsh-remote.git"
   },
   "bugs": {
-    "url": "https://github.com/natgurlain/dsh-remote/issues"
+    "url": "https://github.com/heart-kong/dsh-remote/issues"
   },
   "type": "module",
   "keywords": [
@@ -51,7 +51,8 @@
     "lib/*.js",
     "lib/types/**/*.d.ts",
     "src",
-    "cordis.patch.yml"
+    "cordis.patch.yml",
+    "NOTICE"
   ],
   "publishConfig": {
     "access": "public"

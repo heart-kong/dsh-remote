@@ -7,7 +7,7 @@
 **Work on a remote machine from the DeepSeek Harness app, the way Claude Code's SSH sessions do.**<br>
 Pick a folder on the server, start a session there, and use the app as usual. The agent, its shell, files and tools run on the server.
 
-[![CI](https://github.com/natgurlain/dsh-remote/actions/workflows/ci.yml/badge.svg)](https://github.com/natgurlain/dsh-remote/actions/workflows/ci.yml)
+[![CI](https://github.com/heart-kong/dsh-remote/actions/workflows/ci.yml/badge.svg)](https://github.com/heart-kong/dsh-remote/actions/workflows/ci.yml)
 [![License: MIT](https://img.shields.io/badge/license-MIT-blue)](LICENSE)
 ![DSH](https://img.shields.io/badge/DSH-0.2.3%20%7C%200.3.0--rc.3-success)
 ![Hosts](https://img.shields.io/badge/hosts-Linux%20%7C%20macOS-informational)
@@ -16,6 +16,8 @@ Pick a folder on the server, start a session there, and use the app as usual. Th
 [Quick start](#quick-start) · [How it works](#how-it-works) · [Claude Code parity](#claude-code-parity) · [Commands](#commands) · [Limits](#limits)
 
 </div>
+
+> **Fork notice:** This repository is a fork of [natgurlain/dsh-remote](https://github.com/natgurlain/dsh-remote), maintained at [heart-kong/dsh-remote](https://github.com/heart-kong/dsh-remote). The original project is MIT licensed by Nat Gurlain; see [LICENSE](LICENSE) and [NOTICE](NOTICE) for attribution and modification notices.
 
 ---
 
@@ -42,7 +44,7 @@ You need the DeepSeek Harness desktop app and an SSH alias that logs in without 
 
 ```sh
 # on a machine with Node.js 24.9+ and pnpm
-git clone https://github.com/natgurlain/dsh-remote.git dsh-remote-companion && cd dsh-remote-companion
+git clone https://github.com/heart-kong/dsh-remote.git dsh-remote-companion && cd dsh-remote-companion
 pnpm install && pnpm pack --pack-destination dist
 # copy dist/dsh-remote-companion-0.6.0.tgz to this Mac (scp, for example)
 
@@ -184,4 +186,4 @@ Part of a suite of 13 [DeepSeek Harness](https://github.com/deepseek-ai/deepseek
 
 ## License
 
-[MIT](LICENSE) © 2026 Nat Gurlain
+[MIT](LICENSE) © 2026 Nat Gurlain and ruochen
