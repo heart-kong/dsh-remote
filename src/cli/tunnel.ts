@@ -70,6 +70,22 @@ export function portFree(port: number): Promise<boolean> {
   })
 }
 
+/**
+ * Whether the host's DSH already answers at its token URL on this machine,
+ * without our tunnel: OrbStack forwards loopback ports from its Linux machine
+ * to this one, and an SSH tunnel left over from before does the same. The
+ * token exchange answers with DSH's own session cookie, so another service on
+ * the port does not pass.
+ */
+export async function dshAnswersHere(url: string): Promise<boolean> {
+  try {
+    const response = await fetch(url, { redirect: 'manual', signal: AbortSignal.timeout(2000) })
+    return (response.headers.get('set-cookie') ?? '').includes('dsh-auth-')
+  } catch {
+    return false
+  }
+}
+
 /** Start the tunnel in the background (it stays up after this process exits). */
 export async function startTunnel(alias: string, tunnel: Tunnel, port: number): Promise<void> {
   if (await tunnelUp(alias, tunnel)) return

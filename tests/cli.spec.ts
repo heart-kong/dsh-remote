@@ -9,7 +9,8 @@ import { keyNames } from '../src/cli/models.ts'
 import { checksumFor, nodePlatform, pickVersion } from '../src/cli/node-dist.ts'
 import { assess, compareVersions, parsePreflight } from '../src/cli/preflight.ts'
 import { hasJs, JsExpression, parseEntries, providerRows } from '../src/cli/profile.ts'
-import { tunnelConfig } from '../src/cli/tunnel.ts'
+import { createServer } from 'node:http'
+import { dshAnswersHere, tunnelConfig } from '../src/cli/tunnel.ts'
 import { VERSION } from '../src/version.ts'
 import { packSelf } from '../src/cli/app.ts'
 
@@ -163,5 +164,30 @@ describe('packing this package for a host', () => {
     expect(existsSync(launcher)).toBe(true)
     expect(statSync(launcher).mode & 0o111).not.toBe(0)
     expect(readFileSync(launcher, 'utf8')).toContain('DSH_NODE_EXECUTABLE')
+  })
+})
+
+describe('an already forwarded DSH port', () => {
+  it('recognises the host token URL answered on this machine, and nothing else', async () => {
+    const answers = new Map<string, { status: number; cookie?: string }>([
+      ['/dsh', { status: 303, cookie: 'dsh-auth-u-x=v1; Path=/' }],
+      ['/other', { status: 200 }],
+      ['/plain', { status: 401 }],
+    ])
+    const server = createServer((req, res) => {
+      const answer = answers.get(req.url ?? '')
+      res.writeHead(answer?.status ?? 404, answer?.cookie === undefined ? {} : { 'set-cookie': answer.cookie })
+      res.end('ok')
+    })
+    await new Promise<void>((resolve) => { server.listen(0, '127.0.0.1', resolve) })
+    const port = (server.address() as { port: number }).port
+    try {
+      expect(await dshAnswersHere(`http://127.0.0.1:${String(port)}/dsh`)).toBe(true)
+      expect(await dshAnswersHere(`http://127.0.0.1:${String(port)}/other`)).toBe(false)
+      expect(await dshAnswersHere(`http://127.0.0.1:${String(port)}/plain`)).toBe(false)
+      expect(await dshAnswersHere('http://127.0.0.1:1/dsh')).toBe(false)
+    } finally {
+      await new Promise<void>((resolve) => { server.close(() => { resolve() }) })
+    }
   })
 })

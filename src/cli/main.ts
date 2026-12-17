@@ -33,7 +33,7 @@ import {
 import { addHostToProfile, packSelf, quitsWithApp, removeHostFromProfile, switchInProfile } from './app.ts'
 import { readKeys, readModelSetup } from './models.ts'
 import { assess, preflight } from './preflight.ts'
-import { startTunnel, stopTunnel, tunnelPaths, tunnelUp, writeTunnelConfig } from './tunnel.ts'
+import { dshAnswersHere, startTunnel, stopTunnel, tunnelPaths, tunnelUp, writeTunnelConfig } from './tunnel.ts'
 import { openWindow } from './window.ts'
 
 export const DEFAULT_PORT = 3940
@@ -209,8 +209,15 @@ async function open(alias: string, browser?: string): Promise<void> {
     step(`DSH is already running on ${alias}; reconnecting`)
   }
   const tunnel = await writeTunnelConfig(alias, stateDir(alias))
-  await startTunnel(alias, tunnel, state.port)
   const url = await serverUrl(alias, layout, state.port)
+  if (await dshAnswersHere(url)) {
+    // A port forwarder on this machine (OrbStack does this for its Linux
+    // machine) or a tunnel from before already reaches the host's DSH on the
+    // same port; our tunnel would collide with it.
+    step(`port ${String(state.port)} already reaches DSH on ${alias} here; using it`)
+  } else {
+    await startTunnel(alias, tunnel, state.port)
+  }
   const used = await openWindow(url, browser)
   out(`DSH on ${alias} is open in ${used}. It keeps running there when you close the window or this machine sleeps;`)
   out(`\`dsh-remote-companion open ${alias}\` reconnects, \`dsh-remote-companion stop ${alias} --server\` stops it.`)
