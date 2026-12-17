@@ -498,6 +498,12 @@ export function apply(rawCtx: unknown, config: Config): void {
       ctx.on('goal/activation-changed', ((payload: { sessionId: string; goal?: unknown }) => {
         push('goal.activation', json(payload))
       }) as never),
+      // A skill added or removed on the host is announced to its own agents,
+      // but this app lists host skills through an RPC it caches per session.
+      // Tell it to drop those catalogs so the composer's '/' menu sees the change.
+      ctx.on('skills/change', (() => {
+        push('skills.changed', {})
+      }) as never),
       ctx.on('agent/status', ((payload: { agent: AgentLike; status: unknown }) => {
         const session = payload.agent.session
         if (session !== undefined && conversationOf(session)) push('agent.status', { sessionId: session.id, status: String(payload.status) })

@@ -237,6 +237,8 @@ export interface Pushes {
   'term.exit': { terminalId: string; exitCode: number | null; signal: string | null; error?: string }
   /** The ports the user's processes listen on now (sent on subscribe and on every change). */
   'ports.changed': { ports: ListeningPort[] }
+  /** The host's skill catalog changed (a SKILL.md appeared, changed or disappeared). */
+  'skills.changed': Record<string, never>
   /** One message between plugins of the host and of this machine (link.ts); sent only to an app that said hello. */
   link: LinkMessage
 }

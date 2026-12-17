@@ -205,6 +205,19 @@ export function apply(rawCtx: unknown, config: Config): void {
       connection.onState((state) => {
         if (state === 'connected' && connection.hello !== undefined) router.noteHome(host.alias, connection.hello.home)
       })
+      // The app's composer caches each session's skill catalog and only drops
+      // it on a preset switch, plugin-manager change or connection reset; a
+      // host's skill catalog changing (or a reconnect that may have missed
+      // one) must clear those caches too, so the '/' menu offers host skills.
+      const clearSkillCatalog = (): void => {
+        try { ctx.emit('plugin-manager/changed', { reason: 'plugin' }) } catch (error) {
+          logger.warn(`notifying skill catalog change: ${error instanceof Error ? error.message : String(error)}`)
+        }
+      }
+      const offSkills = [
+        connection.on('skills.changed', clearSkillCatalog),
+        connection.onState((state) => { if (state === 'connected') clearSkillCatalog() }),
+      ]
       // The host's models follow this machine's.
       const stopModels = new ModelSync(host.alias, connection, dshHome, host.modelsFrom ?? 'desktop',
         (message) => { logger.info(message); file('info', message) },
@@ -241,6 +254,7 @@ export function apply(rawCtx: unknown, config: Config): void {
       else cancelQuit(stateDir)
       connection.start()
       return () => {
+        for (const off of offSkills) off()
         stopLink()
         stopModels()
         stopPlugins()
