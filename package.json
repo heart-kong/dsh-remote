@@ -1,7 +1,7 @@
 {
   "name": "dsh-remote-companion",
   "description": "Work on SSH hosts from the DeepSeek Harness desktop app, like Claude Code's SSH sessions: the host's conversations appear in the app's sidebar and Conversation UI",
-  "version": "0.6.1",
+  "version": "0.6.2",
   "author": "ruochen",
   "license": "MIT",
   "homepage": "https://github.com/heart-kong/dsh-remote#readme",
@@ -67,8 +67,8 @@
   },
   "devDependencies": {
     "@deepseek-ai/cordis": "4.2.1",
-    "@deepseek-ai/dsh-session": "0.3.0-rc.3",
-    "@deepseek-ai/dsh-session-data": "0.3.0-rc.3",
+    "@deepseek-ai/dsh-session": "0.3.0-rc.4",
+    "@deepseek-ai/dsh-session-data": "0.3.0-rc.4",
     "@deepseek-ai/schemastery": "~3.20.0",
     "@types/node": "^22.20.0",
     "tsdown": "0.22.2",

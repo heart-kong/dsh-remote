@@ -9,7 +9,7 @@ Pick a folder on the server, start a session there, and use the app as usual. Th
 
 [![CI](https://github.com/heart-kong/dsh-remote/actions/workflows/ci.yml/badge.svg)](https://github.com/heart-kong/dsh-remote/actions/workflows/ci.yml)
 [![License: MIT](https://img.shields.io/badge/license-MIT-blue)](LICENSE)
-![DSH](https://img.shields.io/badge/DSH-0.2.3%20%7C%200.3.0--rc.3-success)
+![DSH](https://img.shields.io/badge/DSH-0.2.3%20%7C%200.3.0--rc.4-success)
 ![Hosts](https://img.shields.io/badge/hosts-Linux%20%7C%20macOS-informational)
 ![Status](https://img.shields.io/badge/status-0.3%20preview-orange)
 
@@ -23,14 +23,14 @@ Pick a folder on the server, start a session there, and use the app as usual. Th
 
 ```text
 $ dsh-remote-companion setup gpu-box
-· DSH 0.3.0-rc.3 (the version you run here)
+· DSH 0.3.0-rc.4 (the version you run here)
 · checking gpu-box
 · installing Node.js 24.22.3 on gpu-box
-· installing DSH 0.3.0-rc.3 on gpu-box
+· installing DSH 0.3.0-rc.4 on gpu-box
 · installing the dsh-remote-companion plugin into DSH on gpu-box
 Copy NEARAI_API_KEY to gpu-box (~/.dsh-remote-companion/home/.env, readable only by you)? [y/N] y
 · added gpu-box to the dsh-remote-companion plugin in ~/.dsh/profiles/desktop/cordis.patch.yml
-· starting DSH 0.3.0-rc.3 on gpu-box
+· starting DSH 0.3.0-rc.4 on gpu-box
 ```
 
 Restart the app, click **Add workspace**, choose **SSH: gpu-box**, pick a folder, and start typing.

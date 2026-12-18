@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.6.2
+
+- **Works with DSH 0.3.0-rc.4.** That release only makes the Bash tool's `description` parameter optional at execution time (the terminal tool card now falls back to the recorded `cwd` to identify a one-shot Bash call). The companion declares no Bash tool parameters and renders host tool calls through the app's own cards, so no runtime change was needed. The development packages now build and test against 0.3.0-rc.4; the DSH requirement `>=0.2.3-alpha.4 <0.4.0-0` and the peer ranges already accept it.
+
 ## 0.6.1
 
 - **Starts reliably when DSH loads sibling plugins concurrently.** The `sessionController` and `workspaceRegistry` routes were installed directly during `apply`, before those services might be provided, which could abort the whole route setup and leave the host routes, folder picker and session routing inactive. The plugin now waits for both services through its existing retry helper (and for a late-mirroring service, resolves the session, workspace and agent services when used instead of capturing `undefined`). This showed up most clearly as the companion connecting to a host and mirroring its workspace while SSH entries were missing from the folder picker and new sessions ran locally.
