@@ -24,6 +24,7 @@ import { HostLink, LINK_SERVICE, PluginLink, type LinkMessage } from './link.ts'
 import { InteractionAborted, InteractionRelay, questionTimeout, type InteractionTimeout, type QuestionTimeoutSource } from './interactions.ts'
 import { encode, FORWARDED, LineDecoder, PROTOCOL_VERSION, type Frame, type ListeningPort, type RemoteListing, type RemoteSessionSummary } from './protocol.ts'
 import { isCodeWorkspacePath, openCodeWorkspace } from './code-workspace.ts'
+import { grantCodeWorkspaceRoots } from './workspace-roots.ts'
 
 /** Folders listed per level at most. */
 const MAX_ENTRIES = 2_000
@@ -481,11 +482,27 @@ export function apply(rawCtx: unknown, config: Config): void {
   }, 'dsh-remote-companion host interactions')
 
   ctx.effect(() => {
+    // A `.code-workspace` aggregate is a directory of links; its real folders
+    // must be writable roots or DSH's sandbox denies writes through the links.
+    const rootGrants = new Map<string, (() => void)[]>()
+    const releaseGrants = (session: SessionLike): void => {
+      for (const dispose of rootGrants.get(session.id) ?? []) {
+        try { dispose() } catch { /* the registration is already gone */ }
+      }
+      rootGrants.delete(session.id)
+    }
     const off = [
       ctx.on('session/created', ((session: SessionLike) => {
+        try {
+          const grants = grantCodeWorkspaceRoots(ctx.get('sandboxPolicy'), session, (message) => logger.warn(message))
+          if (grants.length > 0) rootGrants.set(session.id, grants)
+        } catch (error) {
+          logger.warn(`code workspace grants for session ${session.id}: ${error instanceof Error ? error.message : String(error)}`)
+        }
         if (conversationOf(session)) push('session.changed', { session: summary(session.header, true) })
       }) as never),
       ctx.on('session/disposed', ((session: SessionLike) => {
+        releaseGrants(session)
         if (conversationOf(session)) push('session.changed', { session: summary(session.header, false) })
       }) as never),
       ctx.on('session/event', ((session: SessionLike, event: unknown) => {
@@ -509,6 +526,10 @@ export function apply(rawCtx: unknown, config: Config): void {
         if (session !== undefined && conversationOf(session)) push('agent.status', { sessionId: session.id, status: String(payload.status) })
       }) as never),
     ]
-    return () => { for (const dispose of off) dispose() }
+    return () => {
+      for (const dispose of off) dispose()
+      for (const grants of rootGrants.values()) for (const dispose of grants) { try { dispose() } catch { /* already gone */ } }
+      rootGrants.clear()
+    }
   }, 'dsh-remote-companion host feed')
 }

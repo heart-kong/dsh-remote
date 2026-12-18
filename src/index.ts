@@ -30,6 +30,7 @@ import { SERVICE_CALLS, SERVICE_STREAMS } from './protocol.ts'
 import { cancelQuit, quitWithApp, START_COMMAND } from './quit.ts'
 import { Router, type ReceiptReader, type RoutedHost } from './router.ts'
 import { PortForwarder, TerminalHub } from './panels.ts'
+import { grantCodeWorkspaceRoots } from './workspace-roots.ts'
 
 export const name = 'dsh-remote-companion'
 export const inject = ['sessions', 'workspaceRegistry', 'agents', 'sessionController']
@@ -329,4 +330,32 @@ export function apply(rawCtx: unknown, config: Config): void {
       router.dispose()
     }
   }, 'dsh-remote-companion: routes')
+
+  ctx.effect(() => {
+    // A local `.code-workspace` aggregate is a directory of links: its real
+    // repositories must be writable roots or DSH's sandbox, which resolves
+    // symlinks, denies writes through them as outside the session workspace.
+    const grants = new Map<string, (() => void)[]>()
+    const release = (id: string): void => {
+      for (const dispose of grants.get(id) ?? []) {
+        try { dispose() } catch { /* the registration is already gone */ }
+      }
+      grants.delete(id)
+    }
+    const off = [
+      ctx.on('session/created', ((session: { id: string; header?: { cwd?: unknown } }) => {
+        try {
+          const disposers = grantCodeWorkspaceRoots(ctx.get('sandboxPolicy'), session, (message) => logger.warn(message))
+          if (disposers.length > 0) grants.set(session.id, disposers)
+        } catch (error) {
+          logger.warn(`code workspace grants for session ${session.id}: ${error instanceof Error ? error.message : String(error)}`)
+        }
+      }) as never),
+      ctx.on('session/disposed', ((session: { id: string }) => { release(session.id) }) as never),
+    ]
+    return () => {
+      for (const dispose of off) dispose()
+      for (const id of [...grants.keys()]) release(id)
+    }
+  }, 'dsh-remote-companion: code workspace writable roots')
 }

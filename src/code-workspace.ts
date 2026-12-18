@@ -270,6 +270,26 @@ export function readCodeWorkspaceInfo(dir: string): CodeWorkspaceInfo | undefine
   return readMeta(resolve(dir))
 }
 
+/**
+ * The physical repositories a `.code-workspace` aggregate links to.
+ * A DSH sandbox resolves symlinks, so a write through an aggregate link lands
+ * in the original repository, outside the aggregate workspace; registering
+ * these physical directories as extra writable roots keeps that write inside
+ * the session's policy. Missing or non-directory folders grant nothing.
+ */
+export function codeWorkspaceWritableRoots(dir: string): string[] {
+  const info = readCodeWorkspaceInfo(dir)
+  if (info === undefined) return []
+  const roots = new Set<string>()
+  for (const folder of info.folders) {
+    try {
+      const physical = realpathSync.native(folder.path)
+      if (statSync(physical).isDirectory()) roots.add(physical)
+    } catch { /* the folder disappeared since the aggregate was written */ }
+  }
+  return [...roots]
+}
+
 /** List `.code-workspace` files directly in a folder (for the folder browser). */
 export function listCodeWorkspaceFiles(dir: string): Array<{ name: string; path: string }> {
   let entries

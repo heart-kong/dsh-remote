@@ -1,8 +1,9 @@
-import { mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, statSync, writeFileSync } from 'node:fs'
+import { mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, rmSync, statSync, symlinkSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { isCodeWorkspacePath, openCodeWorkspace, parseCodeWorkspace, stripJsonc } from '../src/code-workspace.ts'
+import { codeWorkspaceWritableRoots, isCodeWorkspacePath, openCodeWorkspace, parseCodeWorkspace, stripJsonc } from '../src/code-workspace.ts'
+import { grantCodeWorkspaceRoots } from '../src/workspace-roots.ts'
 
 const roots: string[] = []
 function temp(): string {
@@ -155,5 +156,31 @@ describe('code-workspace files', () => {
     await registry.create(virtualFile)
     expect(opened).toEqual([{ path: info.path, title: 'dev' }])
     router.dispose()
+  })
+
+  it('grants the physical repositories behind a code-workspace aggregate as writable roots', () => {
+    const dir = temp()
+    const dshHome = join(dir, '.dsh')
+    const repo = join(dir, 'repo')
+    mkdirSync(repo, { recursive: true })
+    const linked = join(dir, 'linked-repo')
+    symlinkSync(repo, linked)
+    const file = join(dir, 'dev.code-workspace')
+    writeFileSync(file, JSON.stringify({ folders: [{ path: './linked-repo' }, { path: './missing' }] }))
+    const info = openCodeWorkspace(file, dshHome)
+    expect(codeWorkspaceWritableRoots(info.path)).toEqual([realpathSync.native(repo)])
+    expect(codeWorkspaceWritableRoots(dir)).toEqual([])
+
+    const registered: Array<[object, string]> = []
+    const session = { id: 's', header: { cwd: info.path } }
+    const policy = {
+      registerWritableRoot(target: object, path: string) {
+        registered.push([target, path])
+        return () => {}
+      },
+    }
+    const disposers = grantCodeWorkspaceRoots(policy, session)
+    expect(registered).toEqual([[session, realpathSync.native(repo)]])
+    for (const dispose of disposers) dispose()
   })
 })
